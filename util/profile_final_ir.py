@@ -152,6 +152,7 @@ def main():
     p.add_argument('--modes', choices=['stock', 'native', 'graphs'], nargs='+', default=['stock', 'native'])
     p.add_argument('--mtp', action='store_true')
     p.add_argument('--single', action='store_true')
+    p.add_argument('--tp-devices', type=int, nargs='+', help='Participating logical devices; other GPUs stay visible')
     p.add_argument('--batch', type=int, default=1)
     p.add_argument('--profile-tokens', type=int, default=0)
     p.add_argument('--host-timers', action='store_true', help='use explicit per-layer host timers instead of cProfile')
@@ -176,6 +177,9 @@ def main():
     os.environ.update(EXL3_NATIVE_PLAN='1', EXL3_NATIVE_QWEN_BLOCK='1', EXL3_NATIVE_GLM_BLOCK='1')
     import torch
     import exllamav3
+    if a.tp_devices is not None:
+        assert not a.single and len(a.tp_devices) >= 2 and len(set(a.tp_devices)) == len(a.tp_devices)
+        assert all(0 <= d < torch.cuda.device_count() for d in a.tp_devices)
     from exllamav3 import Config, Model, Cache, Tokenizer, Generator, Job, GreedySampler
     from exllamav3.ext import exllamav3_ext as ext
     from exllamav3.modules import native_plan
@@ -419,8 +423,12 @@ def main():
         if a.single:
             model.load(device='cuda:0', max_chunk_size=256, max_batch_size=a.batch, progressbar=True)
         else:
-            model.load(tensor_p=True, tp_backend='native', reserve_per_device=2.,
+            model.load(tensor_p=True, tp_backend='native', reserve_per_device=(
+                       [2. if d in a.tp_devices else -1. for d in range(torch.cuda.device_count())]
+                       if a.tp_devices is not None else 2.),
                        max_chunk_size=256, max_batch_size=a.batch, progressbar=True)
+            if a.tp_devices is not None:
+                assert set(model.active_devices) == set(a.tp_devices), model.active_devices
             save('allocation.json', model.plan)
         if draft:
             draft.attach_to(model)
@@ -456,7 +464,7 @@ def main():
                     row = dict(pair=pair, **sample(mode, length))
                     results.append(row)
                     save('results.json', results)
-                    if torch.cuda.device_count() <= 2 and a.batch == 1:
+                    if (a.single or len(model.active_devices) == 2) and a.batch == 1:
                         parity = (row['completion_hashes'], [(s['new_tokens'], s['accepted_draft_tokens'],
                                   s['rejected_draft_tokens']) for s in row['stats']])
                         previous = references.setdefault(length, parity)

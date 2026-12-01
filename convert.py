@@ -1,3 +1,6 @@
+import ctypes
+ucrt = ctypes.CDLL("ucrtbase.dll")
+ucrt._setmaxstdio(4096)
 from exllamav3.conversion.convert_model import parser, main, prepare
 
 # Script included in package: ./exllamav3/conversion/convert_model.py

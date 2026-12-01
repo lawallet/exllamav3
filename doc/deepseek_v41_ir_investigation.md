@@ -1,5 +1,12 @@
 # DeepSeek V4.1 native IR investigation
 
+The completed [MTP configuration comparison](mtp_optimization.md) recommends
+DeepSeek max-4 drafts: DSpark cutoff 0.2 for the short greedy fixture, or 0 for
+long-context/sampled prose. Matched gains are about 24% short and 18–19% near
+65K versus the original max-3/default cutoff, with `[76,46,0]` and 26/14 intact.
+This is configuration tuning on the existing `.attn1` release; no new wheel or
+product implementation resulted. Final MTP findings are appended below.
+
 The latest implementation is the opt-in V4.1 stateless projection graph stage,
 committed as `687fd548` on `feature/native-ir-dsv41-projection-graphs`.
 The separately versioned `1.6.6+nativeplan.v2.tp.moe1.ds41.1.omp1.pipe1.attn1`
@@ -2521,3 +2528,148 @@ duplicate implementation was added. The old per-head-normalization fan cannot
 be reused unchanged for V4.1, and dynamic KV/index/MTP operations remain outside
 capture. These negative findings should guide future work rather than repeating
 the rejected broad capture or readback experiments.
+
+## Follow-up: MTP configuration investigation
+
+The next configuration-only investigation starts from the validated `.attn1`
+installation, on the same branch. Its consolidated report is
+[MTP optimization](mtp_optimization.md), with raw evidence under
+`native-results/mtp-optimization/`. It compares DeepSeek V4.1, GLM layer-split,
+GLM native TP and Qwen using their existing checkpoints and placements.
+
+Initial inspection confirms V4.1 produces a five-position DSpark block at fixed
+draft cost, then caps verification using its always-active confidence head.
+The generic `dynamic_draft_tokens` calibrator appears inactive because DSpark
+exports a length, not the confidence array consumed by that calibrator; runtime
+checks now confirm identical fixed/dynamic token trajectories and zero generic
+calibration labels. MTP5 can require target query length 6, beyond the current
+carried-HC and projection-graph domain, so fallback costs must be measured.
+The existing MTP3 configuration and release remain unchanged while testing.
+
+The corrected 177-input/1,024-output screen measured 33.78 tok/s for max-3,
+36.99 for max-4 and 33.98 for max-5. These single warmed samples identify a
+candidate, not a confirmed speedup. The first direct cohort's incorrectly
+encoded 188-token prompt is retained and excluded. Confidence tuning and
+repeated short/long comparisons continue in the consolidated report.
+
+Subsequent DSpark threshold screens identify max-4 with
+`EXL3_DSPARK_CONF=0.2` as a stronger candidate: 42.14–43.20 tok/s in separate
+1,024-output screens, with same-process max-3/default-threshold controls around
+34.4–34.5. These are still screening observations, not a pooled or confirmed
+speedup. Thresholds 0.0 and 0.1 were close at about 41.77; max-5 remained slower.
+A late max-4/default-threshold run dropped to 31.72 with matching tokens/MTP and
+is retained as an unexplained outlier. Full alternating and fresh-process
+comparisons are pending. Generic dynamic drafting remains inert for DSpark;
+its sigmoid confidence-head threshold is a separate control.
+
+Cross-model screening retains fixed MTP4 as Qwen's leading configuration.
+GLM layer-split has a small dynamic max-3/default-confidence lead on the short
+greedy fixture, while fixed MTP3 wins the stochastic screen and larger counts
+are promising at near-65K. Those larger counts require different cache history;
+the controlled follow-up will reload/re-warm rather than bypass the existing
+native guard. GLM TP's near-65K prefill is approximately 318–319 seconds under
+the established 256-token benchmark chunk, separate from decode. No production
+source, branch, wheel or persistent server configuration has changed.
+
+The completed five-pair DeepSeek short-context trials now confirm the max-4,
+cutoff-0.2 improvement: median 43.31 versus 34.84 tok/s in process 1, and
+43.02 versus 34.75 in process 2. Median paired gains were 24.41% and 23.86%.
+OpenMP 1 ms retained the same ranking (23.54% paired gain in process 1).
+For the 64,504-token populated fixture, full-window max-4 (cutoff 0) reached
+36.78 versus 31.05 tok/s in process 1, and 36.59 versus 30.73 in process 2.
+These are configuration comparisons, not exact-token algorithm speedups.
+Same-configuration token/MTP repeats remain exact. Sampled-prose baseline
+outliers are retained; their much larger apparent gains are not used as the
+headline improvement.
+
+GLM layer-split's five long-context pairs favored fixed MTP4/history4 at
+91.43 versus MTP3/history3 at 81.19 tok/s (12.34% median paired gain), pending
+the independent replication. GLM TP retains fixed MTP3 as its general baseline:
+the small MTP4 long-context lead reversed in another process. Dynamic max-4
+at the default generic confidence 0.4 improved the 1,024-token sampled-prose
+fixture by 11.63% and 12.86% in separate processes; its 0/1 ms confirmation is
+queued. Qwen continues to favor fixed MTP4.
+
+Separate profiles added 25–104% elapsed time, so their costs are diagnostic
+only. They identify a possible redundant TP host-length readback: CPU sequence
+lengths are transported to GPUs and then read back by MLA for host decisions.
+A reversible benchmark-only snapshot experiment is queued after configuration
+controls. It will require exact token/MTP parity and reproducible end-to-end
+benefit before any permanent feature branch, product change or release.
+### MTP follow-up: fresh-process qualification (November 3, 18:23)
+
+The configuration study continues in `doc/mtp_optimization.md`, with raw
+artifacts under `native-results/mtp-optimization/`. DeepSeek's four-draft
+short-context gain reproduced in two processes: paired medians +24.41% and
++23.86% versus max-3/default DSpark cutoff. Full-window max-4 at near-65K
+improved about 18–19%; these are configuration/workload comparisons, not
+exact-token implementation speedups.
+
+GLM layer splitting demonstrates why the comparisons remain process-local.
+Its short dynamic3 advantage reversed between processes. Near-65K fixed5
+improved over fixed3 by a paired median 10.93% in process 1 and 4.43% in the
+OpenMP-0 process-2 pair; fixed4's initial 12.34% gain disappeared in process 2.
+The final dynamic/prose controls are still running. Qwen's fresh-process
+confirmation and a reversible TP host-length experiment follow in sequence.
+No installed files, product implementation, feature branch or release changed.
+
+### MTP follow-up: completed finalist replication (November 3, 18:46)
+
+All four primary second-process cohorts completed successfully. Qwen retains
+fixed MTP4: short median 94.02 tok/s versus dynamic4/0.2 at 89.67, and near-65K
+132.88 versus 111.84. GLM layer-split dynamic3's sampled-prose gain did not
+replicate (five paired differences all negative, median -5.50%). A separate
+fully warmed long dynamic4/default comparison lost to fixed4 in both orders
+(paired median -7.07%). These negative findings are retained in the consolidated
+report alongside the positive DeepSeek max-4 and GLM TP prose results.
+
+The four modes' recorded binary, model, placement, capacity, chunk, environment
+and 56-thread settings match across primary processes. Profiling remains
+diagnostic: an accounting audit found inconsistent exclusive/inclusive times
+in some cProfile frames, while independently timed host envelopes pass their
+checks. Those cProfile rows are not used as removable wall-time estimates.
+Final TP prose/OpenMP controls, a practical history-4 cache check and the
+reversible host-length metadata experiment remain queued. The installed
+`.attn1` wheel and original feature branch are still unchanged.
+
+### MTP investigation complete: configuration gains, no new release
+
+The final consolidated report is `doc/mtp_optimization.md`; evidence and exact
+commands are under `native-results/mtp-optimization/`. Recommendations retain
+OpenMP 0 ms and all existing native IR, graph, stop-mask and async-seed behavior:
+
+- DeepSeek: max4, `EXL3_DSPARK_CONF=0.2` for short greedy or 0 for long/prose.
+  Short paired gains reproduced at +24.41% and +23.86%; near-65K full-window
+  max4 improved approximately 18–19%. Target `[76,46,0]`, draft `[90,0,0]`,
+  26/14 placement and SSD Engram storage are unchanged.
+- GLM layer split: fixed3 generally, fixed5 for the tested near-65K workload.
+  Long fixed5 gains reproduced at +10.93% and +4.43% in OpenMP-0 comparisons.
+  Short/prose dynamic3 gains reversed across processes; fixed4's long gain
+  also failed to replicate. These reversals remain in the report.
+- GLM native TP: fixed3 generally; dynamic max4/default confidence 0.4 for
+  sustained sampled prose. A practical history-4 fresh process measured
+  65.40 versus 73.65 tok/s, paired median +12.49% [11.96%, 12.90%] across five
+  warmed alternating pairs. History-5 controls independently reproduced
+  approximately 12% at both OpenMP 0 and 1 ms. One earlier history-4 timing
+  outlier remains preserved. Eighteen history-4/5 comparisons have exact tokens
+  and MTP statistics.
+- Qwen: retain fixed4. Fresh short fixed/dynamic4-0.2 medians were 94.02/89.67
+  tok/s; near-65K rates were 132.88/111.84. Three/five drafts were slower in
+  the warmed count screens. No supported alternative justified replacing four.
+
+The reversible TP host-length metadata experiment preserved exact output/MTP
+parity but produced only +0.335% short and +0.470% prose paired differences.
+It was rejected as a release candidate; the profiled readback waiting did not
+translate into a material saving from this change. Runtime hooks were restored,
+and no permanent feature branch, product commit, package or installation was
+created. Profiling overhead, inconsistent cProfile accounting and partial trace
+windows are explicitly documented rather than converted into speedup estimates.
+
+The final audit covers 898 saved run records and 549 exact-repeat comparisons,
+with no token/MTP mismatches or runtime/occupancy/output-length failures. Counts
+include warmup and diagnostic records, not only clean samples. Installation
+verification confirms all 650 `.attn1` payload files, extension and wheel hashes,
+rollback artifacts, other package versions, persistent configuration and the
+unrelated `convert.py` edit are preserved. Branch tip remains `b52f32e3` on
+`feature/native-ir-dsv41-projection-graphs`; current release remains
+`1.6.6+nativeplan.v2.tp.moe1.ds41.1.omp1.pipe1.attn1`.

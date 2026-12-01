@@ -207,6 +207,7 @@ def main():
     p.add_argument('--extension-dir', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--single', action='store_true')
+    p.add_argument('--tp-devices',type=int,nargs='+',help='Participating logical ranks; all other GPUs stay visible')
     p.add_argument('--single-parity', action='store_true',
                    help='also compare stock with IR on the single-device path')
     p.add_argument('--allow-host-ngram-baseline', action='store_true',
@@ -237,6 +238,9 @@ def main():
     from exllamav3.ext import exllamav3_ext as ext
     from exllamav3.modules import native_plan
     torch.set_grad_enabled(False)
+    if a.tp_devices is not None:
+        assert not a.single and len(a.tp_devices)>=2 and len(set(a.tp_devices))==len(a.tp_devices)
+        assert all(0<=d<torch.cuda.device_count() for d in a.tp_devices)
     if not a.single and torch.cuda.device_count() < 2:
         p.error('TP validation requires at least two visible GPUs; one-rank TP is prohibited')
     if a.single and torch.cuda.device_count() != 1:
@@ -318,9 +322,12 @@ def main():
         if a.single:
             model.load(device='cuda:0', max_chunk_size=256, max_batch_size=max(a.batches), progressbar=True)
         else:
-            model.load(tensor_p=True, tp_backend='native', reserve_per_device=2.0,
+            model.load(tensor_p=True, tp_backend='native', reserve_per_device=(
+                       [2.0 if d in a.tp_devices else -1.0 for d in range(torch.cuda.device_count())]
+                       if a.tp_devices is not None else 2.0),
                        max_chunk_size=256, max_batch_size=max(a.batches), progressbar=True)
             assert model.loaded_tp and len(model.active_devices) >= 2
+            if a.tp_devices is not None:assert set(model.active_devices)==set(a.tp_devices),model.active_devices
             save('allocation.json', model.plan)
             distributed = []
             for key in model.plan[model.active_devices[0]]:
@@ -392,7 +399,7 @@ def main():
     prompt = tokenizer.encode(model.default_chat_prompt('Explain how computers execute programs.'), encode_special_tokens=True)
     def generator_run(enabled, count):
         from exllamav3 import Generator, GreedySampler
-        set_mode(enabled, trace=not a.single and torch.cuda.device_count() > 2)
+        set_mode(enabled, trace=not a.single and len(model.active_devices) > 2)
         gen = Generator(model=model, cache=cache, tokenizer=tokenizer,
                         draft_model=draft, draft_cache=draft_cache,
                         num_draft_tokens=0, dynamic_draft_tokens=False,
@@ -460,7 +467,7 @@ def main():
             if timed:
                 for _ in range(4):
                     warm_logits = forward(current)
-                    if a.single or torch.cuda.device_count() == 2:
+                    if a.single or len(model.active_devices) == 2:
                         current = warm_logits[:, -1:].argmax(-1).cpu().repeat(1, query)
             set_mode(enabled, trace=not timed, reset=False)
             if timed and a.profile and not a.single:
@@ -487,7 +494,7 @@ def main():
                          for s in states] if states else []
                 state = model.tp_worker_dispatch_wait_multi(model.active_devices, snapshot, (id(cache), batch, past, slots, step_ends))
             if enabled and not a.single:
-                assert len(evidence) == torch.cuda.device_count(), evidence
+                assert len(evidence) == len(model.active_devices), evidence
                 for rank in evidence:
                     assert rank['blocks'], rank
                     assert all(b['executions'] >= steps for b in rank['blocks']), rank
@@ -569,7 +576,7 @@ def main():
                             assert result['exact'] and result['prefill_exact'], 'Single-device stock/IR mismatch'
                     else:
                         ref, ref_logits, ref_pre = run(False, batch, query)
-                        three = torch.cuda.device_count() > 2
+                        three = len(model.active_devices) > 2
                         new, new_logits, new_pre = run(True, batch, query, forced=ref['generated'] if three else None)
                         torch.save(dict(logits=new_logits, prefill=new_pre), a.output/f'logits-{cycle}-{batch}-{query}.pt')
                         errors = [float((x.float()-y.float()).abs().max()) for x,y in zip(ref_logits,new_logits)]
@@ -607,10 +614,10 @@ def main():
                 for pair in range(a.runs):
                     for enabled in ([True] if a.single and not a.single_parity else ([False,True] if pair%2==0 else [True,False])):
                         measured, _, _ = run(enabled, 1, 1, timed=True,
-                                             forced=timings[0]['generated'] if timings and not a.single and torch.cuda.device_count()>2 else None)
+                                             forced=timings[0]['generated'] if timings and not a.single and len(model.active_devices)>2 else None)
                         timings.append(dict(pair=pair, native=enabled, **measured))
                         save('timings.json', timings)
-                        if a.single or torch.cuda.device_count() == 2:
+                        if a.single or len(model.active_devices) == 2:
                             assert all(t['generated'] == timings[0]['generated'] and t['last_logits'] == timings[0]['last_logits'] for t in timings), 'Timed trajectory mismatch'
                         print('TIMING', pair, enabled, measured['tokens_per_second'], flush=True)
             if a.generator or a.mtp:
@@ -620,7 +627,7 @@ def main():
                     exact = all(reference[k] == candidate[k] for k in ('completions', 'logits', 'summaries'))
                     save(f'generator-{cycle}-{count}.json', dict(reference=reference, native=candidate, exact=exact,
                                                                 reference_native=a.single and not a.single_parity))
-                    if not a.single and torch.cuda.device_count() > 2:
+                    if not a.single and len(model.active_devices) > 2:
                         assert candidate['fallback_only'] or all(r['shadow_checks'] > 0 for r in candidate['evidence']), 'No exact local generator checks'
                     else:
                         assert exact, 'Generator mismatch: see report'
@@ -635,7 +642,7 @@ def main():
                         row = dict(pair=pair, **generator_benchmark(enabled))
                         measured.append(row)
                         save('generator-timings.json', measured)
-                        if torch.cuda.device_count() == 2:
+                        if len(model.active_devices) == 2:
                             assert all(r['completion']==measured[0]['completion'] and
                                        r['stats']['accepted_draft_tokens']==measured[0]['stats']['accepted_draft_tokens'] and
                                        r['stats']['rejected_draft_tokens']==measured[0]['stats']['rejected_draft_tokens']
