@@ -50,7 +50,8 @@ def get_native_block(block, x, params):
             'attn_resid_scalar', 'mlp_resid_scalar', 'layer_scalar_f'))):
         return None
     sites = ((block.attn_hc, block.attn_norm), (block.mlp_hc, block.mlp_norm))
-    if any(type(h) is not HyperConnection or type(n) is not RMSNorm or not h.carry_pre for h,n in sites):
+    if any(type(h) is not HyperConnection or type(n) is not RMSNorm or
+           not h.carry_pre or not getattr(h, 'comb', True) for h,n in sites):
         return None
     if any(m.device is None or torch.device(m.device) != x.device for m in
            (block, block.mlp, *(m for site in sites for m in site))):

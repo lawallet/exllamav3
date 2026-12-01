@@ -125,12 +125,18 @@ def get_native_block(block, x, params):
     if native is None:
         cfg = m.routing_cfg
         _gate_t(cfg)  # Same lazy router materialization as routing_std.
-        if cfg.gate_i8 is None or cfg.router_bias is not None:
+        fp32_router = getattr(cfg, 'logits_dtype', torch.half) == torch.float
+        if (cfg.gate_i8 is None and not fp32_router) or cfg.router_bias is not None:
             return None
+        # v1.6.8 selects Qwen experts from unrounded FP32 logits. That router
+        # reads the half gate directly and has no int8 projection operands.
+        # Keep the tensor-vector ABI: empty operands encode absent optionals.
+        gate_i8 = cfg.gate_i8 if not fp32_router else torch.empty(0, dtype=torch.int8, device=x.device)
+        gate_sb = cfg.gate_sb if not fp32_router else torch.empty(0, dtype=torch.float, device=x.device)
         native = native_plan.qwen([
             a.proj_h[:a.proj_m], a.upx_h, a.w_h,
             h.proj_h[:h.proj_m], h.upx_h, h.w_h,
-            cfg.gate_tensor, cfg.gate_tensor_t, cfg.gate_i8, cfg.gate_sb,
+            cfg.gate_tensor, cfg.gate_tensor_t, gate_i8, gate_sb,
             cfg.router_logits_bsz1, cfg.selected_experts_bsz1, cfg.routing_weights_bsz1,
         ], m.bc, a.rms_eps, h.rms_eps, x.shape[0], x.shape[1], backend=ext)
         if rows == 1:

@@ -114,6 +114,27 @@ class TestGuard(unittest.TestCase):
             self.assertEqual(weights[offset].shape[0], site.proj_m)
             self.assertEqual(weights[offset].data_ptr(), site.proj_h.data_ptr())
 
+    def test_fp32_router_without_int8_operands(self):
+        cfg = self.block.mlp.routing_cfg
+        cfg.logits_dtype = torch.float
+        cfg.gate_i8 = cfg.gate_sb = None
+        real_empty = torch.empty
+        def cpu_empty(*args, **kwargs):
+            kwargs['device'] = 'cpu'
+            return real_empty(*args, **kwargs)
+        with patch.object(n.torch, 'empty', side_effect=cpu_empty), \
+             patch.object(n.native_plan, 'qwen', return_value=self.sentinel) as emit:
+            self.assertIs(self.get(), self.sentinel)
+        weights = emit.call_args.args[0]
+        self.assertEqual(weights[8].numel(), 0)
+        self.assertEqual(weights[8].dtype, torch.int8)
+        self.assertEqual(weights[9].numel(), 0)
+        self.assertEqual(weights[9].dtype, torch.float)
+
+    def test_half_router_still_requires_int8_operands(self):
+        self.block.mlp.routing_cfg.gate_i8 = None
+        self.assertIsNone(self.get())
+
     def test_native_boundary_consumes_stock_weighted_copy(self):
         from exllamav3.modules import transformer
         x = torch.zeros((1, 1, 4, 8))

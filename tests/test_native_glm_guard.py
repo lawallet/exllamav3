@@ -83,6 +83,11 @@ class TestGuard(unittest.TestCase):
         self.block.attn_hc.carry_pre = True
         self.assertIsNone(self.get())
 
+    def test_identity_hc_rejects_cached_plan(self):
+        self.assertIsNotNone(self.get())
+        self.block.attn_hc.comb = False
+        self.assertIsNone(self.get())
+
     def test_norm_change_invalidates(self):
         self.get()
         self.block.attn_norm.constant_scale = 2

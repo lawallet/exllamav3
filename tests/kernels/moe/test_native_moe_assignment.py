@@ -79,7 +79,7 @@ def test_exact_grouped_experts(device, rows, distribution):
     def launch(out, counts, tokens, weights, bufs, active, slots, base, cap):
         ext.exl3_moe(y, out, counts, tokens, weights, *bufs, 2, K, K, K,
                      *tabs["u"], *tabs["u"], *tabs["d"], False, True, False, True, False, True,
-                     0., active, slots, base, 1, cap, 16)
+                     0., 0., active, slots, base, 1, cap, 16, None)
     launch(output, count, token, weight, oldbuffers, int((count[:-1] > 0).sum()), scratch, starts, 256)
     launch(ws.output, ws.counts, ws.tokens, ws.weights, ws.buffers, -1, ws.scratch, ws.base, 16)
     assert torch.equal(scratch[inv], ws.scratch[ws.inverse]), "per-assignment expert arithmetic changed"

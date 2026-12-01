@@ -64,6 +64,11 @@ class TestDeepseek(unittest.TestCase):
         self.block.mlp.device = torch.device('cuda:3')
         self.assertIsNone(self.get())
 
+    def test_identity_hc_rejects_cached_plan(self):
+        self.assertIsNotNone(self.get())
+        self.block.attn_hc.comb = False
+        self.assertIsNone(self.get())
+
     def test_shapes_and_specializations(self):
         for b,q in ((1,1),(2,1),(3,1),(4,1),(1,6),(2,6),(3,4)):
             self.x.shape=(b,q,4,4096)

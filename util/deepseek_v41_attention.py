@@ -7,11 +7,18 @@ BASE=ROOT/'native-results/deepseek-v41';TABBY=Path('D:/tabbyAPI')
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--output',type=Path,required=True)
-    ap.add_argument('--phase',choices=['profile','pairs','modes','audit','lifecycle','prefix','telemetry','ablation'],default='profile')
+    ap.add_argument('--phase',choices=['profile','pairs','modes','audit','lifecycle','prefix','telemetry','ablation','placement'],default='profile')
     ap.add_argument('--pairs',type=int,default=5);ap.add_argument('--long',action='store_true')
     ap.add_argument('--pre-capture-baselines',type=int,default=0,
                     help='Diagnostic baseline requests before creating any projection graphs')
     ap.add_argument('--package-dir',type=Path);ap.add_argument('--implemented',action='store_true')
+    ap.add_argument('--devices',default=os.environ.get('CUDA_VISIBLE_DEVICES','2,0,1'))
+    ap.add_argument('--model-name',default='DeepSeek-V4.1-Flash-1017-Heretic-EXL3-1.68bpw')
+    ap.add_argument('--gpu-split',type=float,nargs='+',help='Explicit budgets for an available checkpoint')
+    ap.add_argument('--attention-placement',type=int,nargs='+',default=[26,14],
+                    help='Expected attention-layer counts on consecutive CUDA devices')
+    ap.add_argument('--expect-projection-fallback',action='store_true',
+                    help='Verify stock projection fallback for a checkpoint whose Q/KV operands are all K4')
     ap.add_argument('--modes-tail',action='store_true',help='Skip the already-passed greedy MTP cases; repeat seeded controls')
     ap.add_argument('--seed',type=int,help='Verified backend seed for an entire paired diagnostic cohort')
     ap.add_argument('--minimum',type=int,default=512)
@@ -31,7 +38,14 @@ def main():
     with socket.socket() as probe:
         probe.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1);probe.bind(('127.0.0.1',5008))
     command=old['command'];command[2]=str(ROOT/'util/serve_deepseek_v41_attention.py')
-    env=dict(os.environ,CUDA_VISIBLE_DEVICES='2,0,1',EXL3_NATIVE_PLAN='1',EXL3_OMP_BLOCKTIME_MS='0',
+    command[command.index('--model-name')+1]=a.model_name
+    if a.gpu_split is not None:
+        begin=command.index('--gpu-split')+1
+        end=begin
+        while end<len(command) and not command[end].startswith('--'):end+=1
+        command[begin:end]=list(map(str,a.gpu_split))
+    env=dict(os.environ,CUDA_VISIBLE_DEVICES=a.devices,DS41_EXPECTED_DEVICES=a.devices,
+        EXL3_NATIVE_PLAN='1',EXL3_OMP_BLOCKTIME_MS='0',
         EXL3_STOP_MASK_CACHE='1',EXL3_ASYNC_DRAFT_SEED='1',EXL3_NGRAM_STREAM='1',
         PYTHONPATH='',PYTHONDONTWRITEBYTECODE='1',DS41_RESULTS=str(out))
     for k in ('DS41_PACKAGE_ROOT','DS41_EXTENSION_DIR'):env.pop(k,None)
@@ -58,8 +72,19 @@ def main():
         save('startup.json',startup)
         if a.implemented:
             assert startup['attention']['candidate']['enabled'] and startup['attention']['candidate']['available']
+        if a.expect_projection_fallback:
+            assert a.implemented
+            assert startup['attention']['layers']
+            assert all(layer['linears'][name]['K']==4
+                       for layer in startup['attention']['layers'] for name in ('q_a','q_b','wkv'))
         from collections import Counter
-        assert Counter(p['device'] for p in startup['status']['placement'] if p['attention'])=={'cuda:0':26,'cuda:1':14}
+        expected_placement={f'cuda:{i}':count for i,count in enumerate(a.attention_placement) if count}
+        actual_placement=Counter(p['device'] for p in startup['status']['placement'] if p['attention'])
+        if a.phase=='placement':
+            print(json.dumps(dict(model=a.model_name,attention_placement=actual_placement,
+                                  placement_only=True)),flush=True)
+            return
+        assert actual_placement==expected_placement,(actual_placement,expected_placement)
         assert startup['status']['generator']==dict(batch=1,drafts=3,dynamic=False,cache_tokens=65536)
         assert startup['status']['ngrams'] and all(n['mode']=='fp16_disk' for n in startup['status']['ngrams'])
         if a.telemetry:
@@ -76,7 +101,7 @@ def main():
             assert extra['blocktime']['milliseconds']==0 and extra['torch_threads']==56
             path=BASE/('graph-http/timing/prompt.json' if context=='short' else f'graph-http/context{context}/prompt.json')
             prompt=json.loads(path.read_text())['text'];start_ns=time.time_ns();start=time.perf_counter()
-            response=post('/v1/completions',dict(model='DeepSeek-V4.1-Flash-1017-Heretic-EXL3-1.68bpw',prompt=prompt,
+            response=post('/v1/completions',dict(model=a.model_name,prompt=prompt,
                 max_tokens=tokens,min_tokens=minimum,temperature=0 if seed is None else 0.8,
                 top_k=1 if seed is None else 40,top_p=1,min_p=0,repetition_penalty=1,
                 frequency_penalty=0,presence_penalty=0,add_bos_token=False,token_healing=False,stream=False,
@@ -95,8 +120,12 @@ def main():
             assert (minimum!=tokens or j['new_tokens']==tokens) and j['cached_tokens']==0
             if seed is not None:assert after['observed_seeds']==[seed],after['observed_seeds']
             if a.implemented and candidate:
-                assert after['candidate']['available'] and after['candidate']['replays']>0
-                if not native_graphs:
+                assert after['candidate']['available']
+                if a.expect_projection_fallback:
+                    assert all(after['candidate'][key]==0 for key in ('plans','captures','replays'))
+                else:
+                    assert after['candidate']['replays']>0
+                if not native_graphs and not a.expect_projection_fallback:
                     assert after['candidate']['replays']==policy['candidate']['replays'],'unwarmed ablation shape'
             if name.startswith('pre-capture-baseline-'):
                 assert after['candidate']['plans']==0 and after['candidate']['captures']==0
@@ -111,6 +140,8 @@ def main():
                 prompt=json.loads((BASE/prompt_path).read_text())['text']
                 result=post('/__attention/lifecycle',dict(prompt=prompt,prefix_only=a.phase=='prefix'))
                 save(f'lifecycle-candidate{int(candidate)}.json',result)
+                if a.expect_projection_fallback:
+                    assert all(result['candidate'][key]==0 for key in ('plans','captures','replays'))
                 assert reference is None or result['records']==reference
                 reference=result['records']
                 print(json.dumps(dict(candidate=candidate,lifecycle_exact=True)),flush=True)

@@ -47,7 +47,7 @@ def get_native_block(block, x, params):
         return None
     # V4.1 collapses with the previous site's weights; the existing IR encodes
     # only same-site collapse. Check before looking up an already cached plan.
-    if any(getattr(h, 'carry_pre', False) for h, _ in sites):
+    if any(getattr(h, 'carry_pre', False) or not getattr(h, 'comb', True) for h, _ in sites):
         return None
     if any(m.device is None or torch.device(m.device) != x.device for m in
            (block, block.attn, block.mlp, *(m for site in sites for m in site))):

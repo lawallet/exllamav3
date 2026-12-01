@@ -73,5 +73,10 @@ class TestCarryGuard(unittest.TestCase):
         self.emit.side_effect=RuntimeError('native failure')
         with self.assertRaisesRegex(RuntimeError,'native failure'):self.get()
 
+    def test_identity_hc_rejects_cached_plan(self):
+        self.assertIsNotNone(self.get())
+        self.block.mlp_hc.comb = False
+        self.assertIsNone(self.get())
+
 
 if __name__=='__main__':unittest.main()

@@ -56,7 +56,9 @@ void BC_QwenBlock::finish(at::Tensor x, const at::Tensor& attention_output)
     gr_mix(streams, c10::nullopt, weights[3], weights[4], weights[5], mlp_eps,
            mlp_dots, mlp_post, mlp_mixed);
     routing_std(mlp_mixed, weights[6], weights[10], weights[11], weights[12],
-                c10::nullopt, weights[7], c10::nullopt, weights[8], weights[9]);
+                c10::nullopt, weights[7], c10::nullopt,
+                weights[8].numel() ? c10::optional<at::Tensor>(weights[8]) : c10::nullopt,
+                weights[9].numel() ? c10::optional<at::Tensor>(weights[9]) : c10::nullopt);
     moe->run_bszN(mlp_mixed, weights[11], weights[12]);
     hc_apply(streams, moe->out_bszn.slice(0, 0, rows), mlp_post, c10::nullopt, c10::nullopt, c10::nullopt);
 }

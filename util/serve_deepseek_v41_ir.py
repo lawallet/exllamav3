@@ -34,7 +34,7 @@ from loguru import logger
 assert Path(exllamav3.__file__).is_relative_to(Path(os.environ.get('DS41_PACKAGE_ROOT','D:/tabbyAPI/venv')))
 if os.environ.get('DS41_EXTENSION_DIR'):
     assert Path(ext.__file__).parent == Path(os.environ['DS41_EXTENSION_DIR'])
-assert os.environ['CUDA_VISIBLE_DEVICES'] == '2,0,1'
+assert os.environ['CUDA_VISIBLE_DEVICES'] == os.environ.get('DS41_EXPECTED_DEVICES', '2,0,1')
 assert 'RTX PRO 6000' in torch.cuda.get_device_name(0)
 # Respect the normal environment-selected startup policy. Campaign controls may
 # subsequently toggle it for matched stock/native requests in this process.

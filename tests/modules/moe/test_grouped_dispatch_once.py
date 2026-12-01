@@ -17,7 +17,7 @@ def test_atomic_grouped_dispatch_once(monkeypatch, rows):
     selected = (torch.arange(rows) % 4).view(rows, 1)
     multi = NS(K=4, ptrs_trellis=None, ptrs_suh=None, ptrs_svh=None, mcg=False, mul1=True)
     layer = NS(
-        alt_residual_channel=False, hidden_size=4, expert_size=4, bc=None,
+        alt_residual_channel=False, hidden_size=4, expert_size=4, bc=None, bc_routable=False,
         router_pre_norm=None, routed_pre_norm=None, latent_in=None, latent_out=None,
         routing_gate=object(), routing_cfg=None,
         routing_fn=lambda *args: (selected, torch.ones(rows, 1)),
@@ -27,7 +27,7 @@ def test_atomic_grouped_dispatch_once(monkeypatch, rows):
         config=NS(infer_params=NS(no_reconstruct=False)), fused_rows=16,
         fused_mode_buffers=NS(temp_state_g=None, temp_state_u=None,
                               temp_intermediate_g=None, temp_intermediate_u=None),
-        multi_up=multi, multi_down=multi, act_limit=0., mtile_ok=False,
+        multi_up=multi, multi_down=multi, act_limit=0., act_limit2=0., mtile_ok=False,
         _batch_recon_layer=lambda y: None,
         cpu_split_combine=lambda result, *args: result,
         tp_reduce=False, shared_experts=None, shared_experts_post_norm=None,

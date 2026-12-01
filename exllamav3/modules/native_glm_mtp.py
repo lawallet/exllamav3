@@ -42,7 +42,7 @@ def get_native_mtp_block(block, x, params):
            n.weight.dtype not in (torch.float16, torch.bfloat16) or
            n.weight.device != x.device or not n.weight.is_contiguous() for n in (an, mn)):
         return None
-    if any(getattr(h, 'carry_pre', False) for h in (a, m)):
+    if any(getattr(h, 'carry_pre', False) or not getattr(h, 'comb', True) for h in (a, m)):
         return None
     signature = (id(draft),) + tuple(id(t) for h,n in ((a,an),(m,mn)) for t in (h.fn,h.fn_h,h.base,h.scale,n.weight))
     signature += tuple(v for h,n in ((a,an),(m,mn)) for v in

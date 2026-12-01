@@ -63,8 +63,8 @@ def stock_routed(m,y,selected,weights):
     ext.exl3_moe(y,output,counts,tokens,packed,b.temp_state_g,b.temp_state_u,b.temp_intermediate_g,b.temp_intermediate_u,
         m.activation_fn_idx,up.K,up.K,down.K,up.ptrs_trellis,up.ptrs_suh,up.ptrs_svh,
         up.ptrs_trellis,up.ptrs_suh,up.ptrs_svh,down.ptrs_trellis,down.ptrs_suh,down.ptrs_svh,
-        up.mcg,up.mul1,up.mcg,up.mul1,down.mcg,down.mul1,m.act_limit,
-        sum(x>0 for x in host[:e]),scratch,starts,1,m.fused_rows,16)
+        up.mcg,up.mul1,up.mcg,up.mul1,down.mcg,down.mul1,m.act_limit,m.act_limit2,
+        sum(x>0 for x in host[:e]),scratch,starts,1,m.fused_rows,16,None)
     kind=(counts>0).long();kind[-1]=0
     ext.exl3_moe_gather(output,scratch,flat,inverse,starts[:e],starts[:e],kind[:e],packed)
     return output

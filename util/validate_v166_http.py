@@ -19,6 +19,7 @@ TABBY = Path('D:/tabbyAPI')
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--version', default='1.6.6+nativeplan.v2.tp.moe1')
     a = parser.parse_args()
     out = a.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -71,14 +72,18 @@ def main():
                         pass
                     assert time.monotonic() < deadline, 'Server readiness timeout'
                     time.sleep(2)
-                assert status['version'] == '1.6.6+nativeplan.v2.tp.moe1', status
+                assert status['version'] == a.version, status
                 report['status_before'] = status
                 print('SERVER READY', status['version'], flush=True)
-                with (out/'client.log').open('w', encoding='utf-8') as client_log:
-                    subprocess.run([sys.executable, '-I', str(stage/'util/test_nemotron_tabby.py'),
-                        '--output','smoke','--contexts','0','--batches','1,2,3,4',
-                        '--repeats','1','--tokens','128','--mode','audit'],
-                        cwd=TABBY, env=env, stdout=client_log, stderr=subprocess.STDOUT, check=True)
+                # The saved tuning seed can lack kernels introduced by a new
+                # upstream release. Warm the exact audit workload, retaining its
+                # evidence, before requiring tuning stability in the final pass.
+                for phase in ('warmup', 'smoke'):
+                    with (out/(phase+'-client.log')).open('w', encoding='utf-8') as client_log:
+                        subprocess.run([sys.executable, '-I', str(stage/'util/test_nemotron_tabby.py'),
+                            '--output',phase,'--contexts','0','--batches','1,2,3,4',
+                            '--repeats','1','--tokens','128','--mode','audit'],
+                            cwd=TABBY, env=env, stdout=client_log, stderr=subprocess.STDOUT, check=True)
                 rows = [json.loads(p.read_text()) for p in (evidence/'smoke').glob('c*-b*-r*.json')]
                 assert len(rows) == 8, len(rows)
                 shadow = [s for row in rows for s in row['diagnostics']['shadow']]

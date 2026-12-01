@@ -131,7 +131,7 @@ def run(m, y, selected, weights, params):
                  up.ptrs_trellis, up.ptrs_suh, up.ptrs_svh,
                  down.ptrs_trellis, down.ptrs_suh, down.ptrs_svh,
                  up.mcg, up.mul1, up.mcg, up.mul1, down.mcg, down.mul1,
-                 m.act_limit, -1, ws.scratch, ws.base, 1, 16, 16)
+                 m.act_limit, m.act_limit2, -1, ws.scratch, ws.base, 1, 16, 16, None)
     ext.exl3_moe_gather(ws.output, ws.scratch, selected.view(-1), ws.inverse,
                         *ws.gather_tables, ws.weights)
     return ws.output

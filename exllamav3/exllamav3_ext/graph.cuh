@@ -93,6 +93,7 @@ enum GraphedParams
     GP_dsa_T,
     GP_dsa_bound_max,
     GP_dsa_indices,
+    GP_dsa_k_len,
 
     GP_moe_bias_add_sel,
     GP_moe_bias_add_weighted_sel,
@@ -101,7 +102,10 @@ enum GraphedParams
     GP_hc_streams,
     GP_hc_boundary,
     GP_hc_pre,
-    GP_hc_carry
+    GP_hc_carry,
+    GP_head_clip_positions,
+    GP_row_proj_x
+
 };
 
 class Graph

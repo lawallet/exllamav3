@@ -62,7 +62,7 @@ def main():
     job('slow-suite', ['-m', 'pytest', *a.suite_paths, '--slow', '-m', 'slow', '-q',
                       '--disable-warnings', '--maxfail=20', '--tb=short',
                       '--junitxml='+str(out/'suite.xml')])
-    for device in (0, 1):
+    for device in range(len(devices)):
         job(f'mgemm-{device}', ['tests/test_mgemm_variable_width.py', '--extension-dir', str(ext),
             '--device', f'cuda:{device}', '--output', str(out/f'mgemm-{device}.json')])
     for name, script in [('glm-sites','check_native_plan_primitives'),

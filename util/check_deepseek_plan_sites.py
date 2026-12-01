@@ -11,6 +11,7 @@ sys.path.insert(1,str(BOOT.parse_known_args()[0].extension_dir.resolve()))
 import torch
 from exllamav3 import Config, Model
 from exllamav3.modules import TransformerBlock, native_plan
+from exllamav3.modules.hyperconnections import hc_flush
 
 
 @torch.inference_mode()
@@ -37,17 +38,21 @@ def main():
                 x=torch.randn((b,q,4,4096),device=dev)
                 z=x.clone()
                 a,m=sites
-                post,comb,mixed=a[0].mix(x,{})
-                expected=a[1].forward(mixed,{},out_dtype=torch.half)
+                params={}
+                post,comb,mixed=a[0].mix(x,params)
+                expected=a[1].forward(mixed,params,out_dtype=torch.half)
                 assert torch.equal(expected,native.begin(z)), (component,block.key,b,q,'begin')
                 y=torch.randn((b,q,4096),device=dev)
-                a[0].apply_(x,y,post,comb,{})
-                post,comb,mixed=m[0].mix(x,{})
-                expected=m[1].forward(mixed,{},out_dtype=torch.half)
+                # v1.6.8 may defer apply_ into the next mix. Keep the same
+                # execution parameters so that the reference consumes it.
+                a[0].apply_(x,y,post,comb,params)
+                post,comb,mixed=m[0].mix(x,params)
+                expected=m[1].forward(mixed,params,out_dtype=torch.half)
                 assert torch.equal(expected,native.middle(z,y)), (component,block.key,b,q,'middle')
                 assert torch.equal(x,z)
                 y=torch.randn((b,q,4096),device=dev)
-                m[0].apply_(x,y,post,comb,{})
+                m[0].apply_(x,y,post,comb,params)
+                hc_flush(params)
                 native.finish(z,y)
                 assert torch.equal(x,z), (component,block.key,b,q,'finish')
                 prior=z.clone()

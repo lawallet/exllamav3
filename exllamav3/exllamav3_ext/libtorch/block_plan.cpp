@@ -269,7 +269,9 @@ void BC_BlockPlan::norm(Site& s,const at::Tensor&,at::Tensor& y) {
     rms_norm(s.mixed,s.w[3],s.normalized,s.eps,0.0f,1.0f,false,false,1); y=s.normalized;
 }
 void BC_BlockPlan::route(Site&,const at::Tensor&,at::Tensor& y) {
-    routing_std(y,router[0],router[4],router[5],router[6],c10::nullopt,router[1],c10::nullopt,router[2],router[3]);
+    routing_std(y,router[0],router[4],router[5],router[6],c10::nullopt,router[1],c10::nullopt,
+        router[2].numel() ? c10::optional<at::Tensor>(router[2]) : c10::nullopt,
+        router[3].numel() ? c10::optional<at::Tensor>(router[3]) : c10::nullopt);
 }
 void BC_BlockPlan::experts(Site&,const at::Tensor&,at::Tensor& y) {
     moe->run_bszN(y,router[5],router[6]); y=moe->out_bszn.slice(0,0,rows);

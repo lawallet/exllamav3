@@ -53,6 +53,7 @@ def test_queue_drained_hook_enters_inference_mode():
         sparse_head = None
         recurrent_cache = None
         disk_page_cache = None
+        pipeline = None
         pagetable = SimpleNamespace(defrag = lambda: seen.append(torch.is_inference_mode_enabled()))
         model = SimpleNamespace(config = SimpleNamespace(infer_params = SimpleNamespace(moe_cpu_swap_pending = False)))
 

@@ -160,6 +160,8 @@ def main():
     p.add_argument('--profile-prefix', type=int, default=128,
                    help='generate this many tokens before enabling observers (excludes prefill)')
     p.add_argument('--warm-longest', action='store_true', help='warm the entire longest request before timing')
+    p.add_argument('--triton-cache-root', type=Path,
+                   help='private per-rank caches to avoid Windows compile-file replacement races')
     p.add_argument('--affinity', type=int, nargs='+', help='optional CPU affinity for this test process and its workers')
     p.add_argument('--window', type=int, default=512)
     a = p.parse_args()
@@ -430,6 +432,11 @@ def main():
             if a.tp_devices is not None:
                 assert set(model.active_devices) == set(a.tp_devices), model.active_devices
             save('allocation.json', model.plan)
+            if a.triton_cache_root:
+                from util.validate_native_tp import isolate_triton_cache
+                paths = model.tp_worker_dispatch_wait_multi(model.active_devices, isolate_triton_cache,
+                    (str(a.triton_cache_root.resolve()),))
+                save('rank-triton-caches.json', paths)
         if draft:
             draft.attach_to(model)
         if a.affinity:
