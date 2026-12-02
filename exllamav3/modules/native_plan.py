@@ -20,6 +20,13 @@ RES_ADD_NORM, RES_ADD = 7, 8
 v2_residual_available = v2_available and getattr(ext, 'native_block_plan_v2_residual_ops', None) == 1
 
 
+def register_block(block):
+    """Native-only registration for architectures without an upstream hook."""
+    if getattr(block.config, 'arch_string', None) == 'HYV4FlashForConditionalGeneration':
+        from .native_hy4 import register_block as register
+        register(block)
+
+
 def projections(weights, epsilon, query):
     """Stateless linear/norm/linear plus input projection; dynamic state stays outside."""
     return ext.BC_ProjectionPlan(weights, epsilon, query)
@@ -108,6 +115,19 @@ def deepseek(sites, batch, query):
         [[(HC_MIX, 0), (RMS_NORM, 0)],
          [(APPLY, 0), (HC_MIX, 1), (RMS_NORM, 1)], [(APPLY, 1)]],
         [], None, batch, query)
+
+
+def register_model(model):
+    """Install optional stateless IR regions after the module tree is complete."""
+    if (getattr(model.config,'arch_string',None)=='HYV4FlashForConditionalGeneration'
+        and getattr(ext,'native_region_abi',None)==1):
+        from .native_hy4_aux import register
+        from .native_hy4_state import register as register_state
+        from .native_hy4_selection import register as register_selection
+        for module in model:
+            register(module)
+            register_state(module)
+            register_selection(module)
 
 
 def deepseek_carry(sites, batch, query):

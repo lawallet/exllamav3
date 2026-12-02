@@ -65,6 +65,7 @@ class Module(ABC):
         return all(module.can_defer_load() for module in self.modules)
 
     def load(self, device: torch.Device, **kwargs):
+        self.__dict__.pop('_native_regions', None)
         self.device = device
         for module in self.modules:
             # Placed ahead of the parent, on the split's attention device (Model.load attn_device)
@@ -81,6 +82,7 @@ class Module(ABC):
             module.pin_linears()
 
     def unload(self):
+        self.__dict__.pop('_native_regions', None)
         self.device = None
         for module in self.modules:
             module.unload()

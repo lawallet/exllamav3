@@ -72,6 +72,9 @@
 #include "libtorch/qwen_block.h"
 #include "libtorch/block_plan.h"
 #include "libtorch/block_plan_v2.h"
+#include "libtorch/identity_hc_plan.h"
+#include "libtorch/native_guard.h"
+#include "libtorch/native_region.h"
 #include "libtorch/projection_plan.h"
 #include "libtorch/native_moe_assignment.h"
 #include "libtorch/dsv4_compressor.h"
@@ -382,6 +385,40 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
     m.attr("native_moe_assignment_abi") = 1;
     m.def("native_moe_assign", &native_moe_assign);
     m.attr("native_block_plan_v2_abi") = 1;
+    m.attr("native_identity_hc_abi") = 1;
+    m.attr("native_region_abi") = 1;
+    m.attr("native_guard_sequence_abi") = 1;
+    py::class_<NativeModuleGuard>(m,"NativeModuleGuard")
+        .def(py::init<std::vector<std::tuple<py::object,std::string,bool>>,std::vector<at::Tensor>,
+             const at::Tensor&,std::vector<std::string>,std::vector<std::string>,std::vector<std::string>>())
+        .def("check",&NativeModuleGuard::check);
+    py::class_<NativeCapturedRegion>(m,"NativeCapturedRegion")
+        .def(py::init<py::object,std::vector<at::Tensor>,std::vector<at::Tensor>,std::vector<int64_t>>(),
+             py::arg("graph"),py::arg("inputs"),py::arg("outputs"),py::arg("prefix_inputs")=std::vector<int64_t>{})
+        .def("run",&NativeCapturedRegion::run)
+        .def("retain",&NativeCapturedRegion::retain)
+        .def_readonly("replays",&NativeCapturedRegion::replays);
+    py::class_<NativeCapturedBlock>(m,"NativeCapturedBlock")
+        .def(py::init<py::object,py::object,at::Tensor,at::Tensor,at::Tensor>())
+        .def("begin",&NativeCapturedBlock::begin)
+        .def("complete",&NativeCapturedBlock::complete)
+        .def("retain",&NativeCapturedBlock::retain)
+        .def_readonly("complete_mlp",&NativeCapturedBlock::complete_mlp)
+        .def_readonly("shape",&NativeCapturedBlock::shape)
+        .def_readonly("graph_captures",&NativeCapturedBlock::graph_captures)
+        .def_readonly("graph_replays",&NativeCapturedBlock::graph_replays);
+    py::class_<BC_IdentityHCPlan>(m, "BC_IdentityHCPlan")
+        .def(py::init<std::vector<std::vector<at::Tensor>>,std::vector<std::vector<double>>,int64_t,int64_t>())
+        .def("begin", &BC_IdentityHCPlan::begin)
+        .def("middle", &BC_IdentityHCPlan::middle)
+        .def("finish", &BC_IdentityHCPlan::finish)
+        .def("set_graphs", &BC_IdentityHCPlan::set_graphs)
+        .def_readonly("shape", &BC_IdentityHCPlan::shape)
+        .def_readonly("graph_captures", &BC_IdentityHCPlan::graph_captures)
+        .def_readonly("graph_replays", &BC_IdentityHCPlan::graph_replays);
+    // Flatten a stateless dense/shared MLP into an enclosing native region.
+    // This uses exactly the stock launch sequence without launching its graph.
+    m.def("native_mlp_eager", &native_mlp_eager);
     m.attr("native_block_plan_v2_residual_ops") = 1;
     m.attr("native_block_plan_carry_abi") = 1;
     m.attr("native_block_plan_carry_graph_abi") = 1;

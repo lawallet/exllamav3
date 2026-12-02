@@ -92,6 +92,7 @@ class TransformerBlock(Module):
         self.register_submodule(self.mlp_post_norm)
 
         self.num_slices = mlp.num_slices if mlp else 1
+        native_plan.register_block(self)
 
 
     @override
@@ -105,6 +106,7 @@ class TransformerBlock(Module):
             from .native_tp import clear
             clear(self)
         self._native_laguna = {}
+        self._native_hy4 = {}
         self._native_devstral = {}
         self._native_gemma = {}
         self._native_deepseek = {}
@@ -142,6 +144,7 @@ class TransformerBlock(Module):
             )
 
     def unload(self):
+        self._native_hy4 = {}
         if self._native_tp_kind is not None:
             from .native_tp import clear
             clear(self)
@@ -237,18 +240,27 @@ class TransformerBlock(Module):
                     params['hc_pre'] = native.carry_output.view(*x.shape[:3])
                 else:
                     y = native.begin(x)
-                if self._native_carry_pre and self.attn.device != self.device:
-                    y = self.attn.forward(self.attn.prepare_for_device(y, params), params)
-                    y = to_device(y, self.device)
-                else:
-                    y = self.attn.forward(y, params)
-                y = native.middle(x, y)
-                if self._native_carry_pre:
-                    params['hc_pre'] = native.carry_output.view(*x.shape[:3])
-                if x.ndim == 3:
-                    params['residual'] = x
-                y = self.mlp.forward(y, params)
-                native.finish(x, y)
+                try:
+                    if self._native_carry_pre and self.attn.device != self.device:
+                        y = self.attn.forward(self.attn.prepare_for_device(y, params), params)
+                        y = to_device(y, self.device)
+                    else:
+                        y = self.attn.forward(y, params)
+                    if getattr(native, 'complete_mlp', False):
+                        native.complete(x, y)
+                    else:
+                        y = native.middle(x, y)
+                        if self._native_carry_pre:
+                            params['hc_pre'] = native.carry_output.view(*x.shape[:3])
+                        if x.ndim == 3:
+                            params['residual'] = x
+                        y = self.mlp.forward(y, params)
+                        native.finish(x, y)
+                except Exception:
+                    # An abandoned staged transaction cannot service the next
+                    # request. Release owned regions before requalification.
+                    self.__dict__.get('_native_hy4', {}).clear()
+                    raise
                 if self._native_tp_kind is not None:
                     from .native_tp import record_execution
                     record_execution(self)

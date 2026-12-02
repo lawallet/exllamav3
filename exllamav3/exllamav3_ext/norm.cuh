@@ -4,6 +4,11 @@
 
 class Graph;
 
+// Native graph boundary with a changing input address; ordinary norm capture
+// continues to treat its operands as static.
+void rms_norm_input_gr(at::Tensor x, at::Tensor w, at::Tensor y,
+    float epsilon, Graph* graph);
+
 void rms_norm
 (
     at::Tensor x,

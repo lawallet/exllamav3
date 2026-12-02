@@ -91,6 +91,14 @@ void hc_mix_carry_gr(const at::Tensor& streams, const at::Tensor& fn,
 void hc_apply_gr(at::Tensor x, const at::Tensor& y, const at::Tensor& post,
     const c10::optional<at::Tensor>& comb, Graph* graph);
 
+// Native identity-HC plans: identical kernels, patchable caller storage.
+void hc_identity_mix_gr(const at::Tensor& streams, const at::Tensor& fn,
+    const at::Tensor& base, const at::Tensor& scale, double rms_eps,
+    double hc_eps, double post_eps, at::Tensor partials, at::Tensor post,
+    at::Tensor collapsed, Graph* graph);
+void hc_identity_apply_gr(at::Tensor x, const at::Tensor& y,
+    const at::Tensor& post, Graph* graph);
+
 void hc_head
 (
     const at::Tensor& streams,

@@ -209,6 +209,8 @@ class Model(Model_TPMixin, Model_LSMixin):
 
         # Compile layer map after model is constructed (before any caches are attached)
         model.prepare_layer_map()
+        from ..modules import native_plan
+        native_plan.register_model(model)
         return model
 
 

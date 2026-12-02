@@ -1180,10 +1180,12 @@ static void hc_mix_launch
     {
         void* partial = head
             ? (fn_half ? (void*)hc_mix_partials_kernel<4,4,half> : (void*)hc_mix_partials_kernel<4,4,float>)
-            : (fn_half ? (void*)hc_mix_partials_kernel<4,24,half> : (void*)hc_mix_partials_kernel<4,24,float>);
+            : nocomb ? (fn_half ? (void*)hc_mix_partials_kernel<4,8,half> : (void*)hc_mix_partials_kernel<4,8,float>)
+                     : (fn_half ? (void*)hc_mix_partials_kernel<4,24,half> : (void*)hc_mix_partials_kernel<4,24,float>);
         void* finalize = head
             ? (half_out ? (void*)hc_mix_finalize_kernel<4,4,true,true> : (void*)hc_mix_finalize_kernel<4,4,true,false>)
-            : (half_out ? (void*)hc_mix_finalize_kernel<4,24,false,true> : (void*)hc_mix_finalize_kernel<4,24,false,false>);
+            : nocomb ? (half_out ? (void*)hc_mix_finalize_kernel<4,8,false,true> : (void*)hc_mix_finalize_kernel<4,8,false,false>)
+                     : (half_out ? (void*)hc_mix_finalize_kernel<4,24,false,true> : (void*)hc_mix_finalize_kernel<4,24,false,false>);
         graph->record_param(partial, GP_hc_streams, 0);
         graph->record_param(partial, GP_end, 0);
         graph->record_param(finalize, GP_hc_streams, 0);
@@ -1513,11 +1515,12 @@ static void hc_apply_launch
     cuda_check(cudaPeekAtLastError());
     if (graph)
     {
-        // The graphable entry point below only exposes the HC form.
-        TORCH_CHECK(comb_p && !xw_p, "hc_apply graph: HC combine required");
-        void* kernel = y.dtype() == at::kHalf
+        TORCH_CHECK(!xw_p, "hc_apply graph: weighted stream output unsupported");
+        void* kernel = comb_p ? (y.dtype() == at::kHalf
             ? (void*)hc_apply_kernel<4,half,true,false>
-            : (void*)hc_apply_kernel<4,float,true,false>;
+            : (void*)hc_apply_kernel<4,float,true,false>)
+            : (y.dtype() == at::kHalf ? (void*)hc_apply_kernel<4,half,false,false>
+                                    : (void*)hc_apply_kernel<4,float,false,false>);
         graph->record_param(kernel, GP_hc_streams, 0);
         graph->record_param(kernel, GP_hc_boundary, 1);
         graph->record_param(kernel, GP_end, 0);
@@ -1536,6 +1539,23 @@ void hc_apply_gr(at::Tensor x, const at::Tensor& y, const at::Tensor& post,
 {
     TORCH_CHECK(comb.has_value(), "hc_apply graph: HC combine required");
     hc_apply_launch(x, y, post, comb, c10::nullopt, c10::nullopt, graph);
+}
+
+void hc_identity_mix_gr(const at::Tensor& streams, const at::Tensor& fn,
+    const at::Tensor& base, const at::Tensor& scale, double rms_eps,
+    double hc_eps, double post_eps, at::Tensor partials, at::Tensor post,
+    at::Tensor collapsed, Graph* graph)
+{
+    TORCH_CHECK(fn.size(0)==8 && streams.size(1)==4 && collapsed.scalar_type()==at::kFloat,
+                "Identity HC: FP32 four-stream collapse required");
+    hc_mix_launch(streams,fn,base,scale,rms_eps,hc_eps,0,partials,&post,nullptr,
+                  collapsed,graph,nullptr,nullptr,nullptr,nullptr,0,post_eps);
+}
+
+void hc_identity_apply_gr(at::Tensor x, const at::Tensor& y,
+    const at::Tensor& post, Graph* graph)
+{
+    hc_apply_launch(x,y,post,c10::nullopt,c10::nullopt,c10::nullopt,graph);
 }
 
 #if defined(USE_ROCM)

@@ -327,7 +327,8 @@ void rms_norm_impl
     bool span_heads,
     int res_mode,
     Graph* graph = nullptr,
-    int w_groups = 1
+    int w_groups = 1,
+    int input_param = GP_end
 )
 {
     const at::cuda::OptionalCUDAGuard device_guard(x.device());
@@ -400,6 +401,10 @@ void rms_norm_impl
             constant_scale,                                                         \
             w_groups                                                                \
         );                                                                          \
+        if (graph && input_param != GP_end) {                                        \
+            graph->record_param((void*)rms_norm_kernel<_res, __tx, __ty, __tw, __tr>, input_param, 0); \
+            graph->record_param((void*)rms_norm_kernel<_res, __tx, __ty, __tw, __tr>, GP_end, 0); \
+        }                                                                           \
     }
 
     //      x_type________ w_type_____________  y_type_______        mode      r_type
@@ -432,6 +437,12 @@ void rms_norm_impl
     #undef __
 
     cuda_check(cudaPeekAtLastError());
+}
+
+void rms_norm_input_gr(at::Tensor x, at::Tensor w, at::Tensor y,
+    float epsilon, Graph* graph)
+{
+    rms_norm_impl(x,w,y,{},epsilon,0.0f,1.0f,false,RES_NONE,graph,1,GP_hc_boundary);
 }
 
 void rms_norm_gr
