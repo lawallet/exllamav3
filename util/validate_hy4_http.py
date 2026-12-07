@@ -68,6 +68,14 @@ async def cohorts(out,key,diagnose=False,synchronize=False):
                 else:requests=await asyncio.gather(*(request(t,tokens) for t in texts))
                 r=await c.get('/__validation/results');r.raise_for_status();diagnostics=r.json()
                 assert len(diagnostics['state']['jobs'])==batch
+                if 'tp' in diagnostics['status']:
+                    assert all(len(rank['blocks'])==42 for rank in diagnostics['status']['tp'])
+                    def executions(status):
+                        return {(rank['rank'],block['key']):block['executions']
+                                for rank in status['tp'] for block in rank['blocks']}
+                    before,after=executions(control),executions(diagnostics['status'])
+                    assert before.keys()==after.keys() and after,name+' missing TP diagnostics'
+                    assert all((after[key]>before[key])==native for key in after),name+' native execution mismatch'
                 row=dict(name=name,control=control,requests=requests,diagnostics=diagnostics)
                 save(out/(name+'.json'),row);paired.append(row)
                 print('HTTP',name,'tokens',sum(q['response']['usage']['completion_tokens'] for q in requests),flush=True)
@@ -126,11 +134,15 @@ async def cohorts(out,key,diagnose=False,synchronize=False):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True)
     p.add_argument('--diagnose-batch3',action='store_true')
-    p.add_argument('--synchronize-concurrent-start',action='store_true');a=p.parse_args()
+    p.add_argument('--synchronize-concurrent-start',action='store_true')
+    p.add_argument('--tp-ranks',type=int,choices=(2,3))
+    p.add_argument('--version',default=VERSION)
+    a=p.parse_args()
     out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
     stage=out/'harness';(stage/'util').mkdir(parents=True)
     for name in ('serve_hy4_native.py','hy4_native_validation.py','v166_test_progress.py'):
         shutil.copy2(ROOT/'util'/name,stage/'util'/name)
+    if a.tp_ranks:shutil.copy2(ROOT/'util/serve_hy4_tp.py',stage/'util/serve_hy4_tp.py')
     configs=[TABBY/'config.yml',TABBY/'api_tokens.yml']
     before={p.name:sha(p) for p in configs if p.exists()}
     env=dict(os.environ,CUDA_VISIBLE_DEVICES='2,1,0',EXL3_NGRAM_STREAM='1',EXL3_NATIVE_PLAN='1',
@@ -144,6 +156,12 @@ def main():
         '--gpu-split','92','--draft-mode','disabled','--draft-num-tokens','0',
         '--dynamic-draft','false','--ngram-ram','false','--vision','false','--log-live-status','false','--log-generation-params','false',
         '--use-as-default','draft_mode','draft_num_tokens','dynamic_draft','max_batch_size','chunk_size','ngram_ram']
+    if a.tp_ranks:
+        command[2]=str(stage/'util/serve_hy4_tp.py')
+        index=command.index('--gpu-split')
+        command[index+1:index+2]=['90','90','0' if a.tp_ranks==2 else '44']
+        command.extend(['tensor_parallel','tensor_parallel_backend','gpu_split'])
+        command.extend(['--tensor-parallel','true','--tensor-parallel-backend','native'])
     key=yaml.safe_load((TABBY/'api_tokens.yml').read_text())['admin_key']
     report=dict(command=command,config_hashes_before=before)
     with httpx.Client(base_url='http://127.0.0.1:5008',headers={'Authorization':'Bearer '+key},timeout=10,trust_env=False) as client:
@@ -163,7 +181,8 @@ def main():
                     except (httpx.ConnectError,httpx.ReadTimeout):pass
                     assert time.monotonic()<deadline,'Readiness timeout'
                     time.sleep(2)
-                assert status['version']==VERSION,status['version']
+                assert status['version']==a.version,status['version']
+                if a.tp_ranks:assert len(status['tp'])==a.tp_ranks
                 assert len(status['ngrams'])==4 and all(g['mode']=='trellis_disk' for g in status['ngrams']),status['ngrams']
                 report['status_before']=status
                 report['synchronized_concurrent_start']=a.synchronize_concurrent_start

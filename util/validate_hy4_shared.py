@@ -156,6 +156,10 @@ def main():
     jobs['hy4-primitives'] = (['-m','pytest','tests/test_native_identity_hc.py','tests/test_native_captured_region.py',
         'tests/test_native_hy4_selection.py',
         '-q','-p','util.v166_test_progress','--tb=short','--junitxml='+str(out/'hy4-primitives.xml')], '2,1,0')
+    jobs['hy4-tp-contracts'] = (['-m','pytest','tests/test_native_hy4_tp_contracts.py',
+        'tests/test_native_region_resources.py','tests/test_native_prepared_moe_storage.py',
+        'tests/tp/test_tp_export_mla.py',
+        '-q','-p','util.v166_test_progress','--tb=short','--junitxml='+str(out/'hy4-tp-contracts.xml')], '2,1,0')
     # Exercise the new upstream cancellation checkpoint contract with the
     # locally available recurrent Qwen model, independently of the default
     # registry's unavailable small checkpoint.

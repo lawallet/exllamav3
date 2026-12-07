@@ -12,6 +12,7 @@
 #include "../activation.cuh"
 #include "../add.cuh"
 #include "../routing.cuh"
+#include <unordered_set>
 #if defined(USE_ROCM)
     #include "../rocm/quant/exl3_gemv_multirow_rdna.cuh"
 #endif
@@ -485,6 +486,42 @@ BC_BlockSparseMLP::BC_BlockSparseMLP
     TORCH_CHECK(max_expert <= MAX_EXPERTS, "BC_BlockSparseMLP: Too many experts");
 
     use_mgemm = gate_K == up_K;
+    retain_prepared_allocations();
+}
+
+void BC_BlockSparseMLP::retain_prepared_allocations()
+{
+    std::unordered_set<c10::StorageImpl*> seen;
+    auto pin = [&](const at::Tensor& tensor) {
+        if (!tensor.defined()) return;
+        auto storage = tensor.storage();
+        if (seen.insert(storage.unsafeGetStorageImpl()).second)
+            prepared_allocations.push_back(std::move(storage));
+    };
+    auto optional = [&](const c10::optional<at::Tensor>& tensor) {
+        if (tensor) pin(tensor.value());
+    };
+    auto linear = [&](const std::shared_ptr<BC_LinearEXL3>& op) {
+        if (!op) return;
+        pin(op->trellis);pin(op->suh);pin(op->svh);optional(op->bias);
+    };
+    for (const auto* group : {&gates, &ups, &downs})
+        for (const auto& op : *group) linear(op);
+    for (const auto& tensor : {yh, had_u, interm_g, interm_u, interm_a, out_d,
+        coop_ctr, out_bszn, gate_ptrs_trellis, gate_ptrs_suh, gate_ptrs_svh,
+        up_ptrs_trellis, up_ptrs_suh, up_ptrs_svh,
+        down_ptrs_trellis, down_ptrs_suh, down_ptrs_svh}) pin(tensor);
+    optional(gate_bias_ptrs);optional(up_bias_ptrs);optional(down_bias_ptrs);
+    optional(out_d_sh);
+    if (shared_gate) {pin(shared_gate->weight);optional(shared_gate->bias);}
+    if (shared_experts) {
+        linear(shared_experts->gate);linear(shared_experts->up);linear(shared_experts->down);
+    }
+    for (const auto& tensor : sh_tables) pin(tensor);
+    pin(sh_sel);pin(sh_rw);
+#if defined(USE_ROCM)
+    pin(rdna_gu_trellis);pin(rdna_gu_suh);pin(rdna_gu_svh);
+#endif
 }
 
 void BC_BlockSparseMLP::run_single_expert_gr

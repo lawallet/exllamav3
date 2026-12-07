@@ -115,6 +115,13 @@ struct BC_BlockSparseMLP
 
     bool use_mgemm;
 
+    // coop_p stores physical pointers prepared by the constructor. A Tensor
+    // reference alone does not retain its original allocation after set_data.
+    // Keep those allocations with the prepared operator, not with Python views
+    // or with every captured invocation. Graphs are destroyed before this field.
+    std::vector<c10::Storage> prepared_allocations;
+    void retain_prepared_allocations();
+
     Graph graph_single[TEMP_ROWS_GRAPH];
 
     BC_BlockSparseMLP

@@ -1,7 +1,8 @@
-"""Rank-local bindings for existing native plans; no TP math or collectives.
+"""Rank-local bindings for native plans and architecture-specific TP lowering.
 
 Only registrations already attached to a supported model can cross the export
-boundary. Attention/MLP remain upstream modules, including on empty-shard ranks.
+boundary. Standard plans keep attention/MLP as upstream boundaries. HY4 delegates
+its explicit latent arithmetic and captured-collective contract to native_hy4_tp.
 """
 import math
 import os
@@ -18,7 +19,7 @@ from .hyperconnections import GatedResidual, HyperConnection
 
 _FLOAT_TINY = torch.finfo(torch.float32).tiny
 _FLOAT_MAX = torch.finfo(torch.float32).max
-_OP_COUNTS = dict(qwen=4, glm=6, deepseek=6, gemma=4, devstral=3)
+_OP_COUNTS = dict(qwen=4, glm=6, deepseek=6, gemma=4, devstral=3, hy4=10)
 # Resolved at import; only used when constructing an HC plan. Older extensions
 # continue to use eager stages, and operators can opt out before startup.
 hc_graphs_enabled = os.environ.get('EXL3_NATIVE_TP_GRAPHS', '1') == '1'
@@ -35,6 +36,11 @@ def _hc_plan(sites, batch, query, *, kind):
 
 
 def export_kind(block):
+    from .native_hy4_tp import ARCH
+    if (getattr(getattr(block, 'config', None), 'arch_string', None) == ARCH
+        and all(type(getattr(block,name,None)) is HyperConnection
+                and not getattr(block,name).comb for name in ('attn_hc','mlp_hc'))):
+        return 'hy4'
     if any(not getattr(getattr(block, name, None), 'comb', True)
            for name in ('attn_hc', 'mlp_hc')):
         return None
@@ -68,6 +74,9 @@ def bind(block, kind, context):
     block._native_tp_notices = context.setdefault('native_plan_notices', set())
     block._native_plan_get = get_native_block
     clear(block)
+    if kind == 'hy4':
+        from .native_hy4_tp import bind as bind_hy4
+        bind_hy4(block, context)
 
 
 def clear(block):

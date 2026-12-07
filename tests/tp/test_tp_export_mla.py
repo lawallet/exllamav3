@@ -102,6 +102,29 @@ def test_mla_flags_survive_export():
 
 
 @pytest.mark.nogpu
+def test_hy4_pooling_gates_and_sinks_survive_owner_export():
+    flags=dict(indexer_mode='full',index_n_heads=4,index_head_dim=32,index_topk=2048,
+               index_kpool=4,index_kpool_mode='proj',window=512,key_sinks='sinks',
+               index_keys={'ape':'pool.ape','pool_value':'pool.value'})
+    m=bare_mla(**flags)
+    m.head_gate=FakeChild('head_gate');m.out_gate=FakeChild('out_gate')
+    m.sinks=torch.randn(HEADS,device=DEVICE)
+    m.idx_kpool_ape=torch.randn(4,device=DEVICE)
+    m.idx_kpool_gate=torch.randn(32,32,device=DEVICE)
+    m.idx_kpool_value=torch.randn(32,32,device=DEVICE)
+    m.idx_kpool_norm=torch.randn(32,device=DEVICE)
+    exported,imported=import_mla(m,0,HEADS)
+    assert imported.index_kpool_mode=='proj' and imported.index_kpool_own
+    assert imported.window==512 and imported.tp_full_heads==HEADS
+    assert imported.index_keys==m.index_keys
+    assert imported.head_gate.key=='head_gate' and imported.out_gate.key=='out_gate'
+    for name in ('sinks','idx_kpool_ape','idx_kpool_gate','idx_kpool_value','idx_kpool_norm'):
+        assert torch.equal(getattr(imported,name),getattr(m,name))
+    _,stub=import_mla(m,HEADS,HEADS)
+    assert stub.head_gate is None and stub.out_gate is None and stub.sinks is None
+
+
+@pytest.mark.nogpu
 def test_mla_stub_on_other_rank():
     m = bare_mla()
     exported, stub = import_mla(m, HEADS, HEADS)

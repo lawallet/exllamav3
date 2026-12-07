@@ -12,12 +12,15 @@ from . import native_plan
 wide_enabled=os.environ.get('EXL3_NATIVE_HY4_WIDE_REGIONS','1')!='0'
 
 
-def capture(functions, device):
+def capture(functions, device, *, warmup_functions=None):
     stream = torch.cuda.Stream(device=device)
     stream.wait_stream(torch.cuda.current_stream(device))
     graphs = []
     with torch.cuda.stream(stream):
-        for fn in functions:
+        # Distributed regions may warm local kernels with a null transport.
+        # Recording a real collective is safe; executing extra warmup
+        # collectives would desynchronize a rank using the eager fallback.
+        for fn in functions if warmup_functions is None else warmup_functions:
             fn(); fn()
         for fn in functions:
             graph = torch.cuda.CUDAGraph(keep_graph=True)

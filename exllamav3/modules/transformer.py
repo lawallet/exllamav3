@@ -260,6 +260,9 @@ class TransformerBlock(Module):
                     # An abandoned staged transaction cannot service the next
                     # request. Release owned regions before requalification.
                     self.__dict__.get('_native_hy4', {}).clear()
+                    if hasattr(native, 'abort'):
+                        native.abort()
+                    self.__dict__.get('_native_tp_plans', {}).clear()
                     raise
                 if self._native_tp_kind is not None:
                     from .native_tp import record_execution

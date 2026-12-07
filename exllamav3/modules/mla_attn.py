@@ -531,10 +531,10 @@ class MLAttention(Module):
 
         bsz, seqlen, _ = x.shape
         if self.head_gate is not None:
-            assert not self.tp_reduce, "Tensor parallelism does not split the MLA head gate yet"
+            assert not self.tp_reduce or (self.tp_owner is not None and getattr(self, "tp_full_heads", None) == self.num_q_heads), "Tensor parallelism does not split the MLA head gate yet"
             params["mla_head_gate"] = torch.sigmoid(self.head_gate.forward(x, params).float())
         if self.out_gate is not None:
-            assert not self.tp_reduce, "Tensor parallelism does not split the MLA output gate yet"
+            assert not self.tp_reduce or (self.tp_owner is not None and getattr(self, "tp_full_heads", None) == self.num_q_heads), "Tensor parallelism does not split the MLA output gate yet"
         attn_mode = params.get("attn_mode", "flash_attn_nc")
         match attn_mode:
             case "flash_attn":
@@ -1502,9 +1502,9 @@ class MLAttention(Module):
     # no contribution, so the residual stream stays in step on every rank
     _tp_submodules = (
         "q_proj", "q_a_proj", "q_a_layernorm", "q_b_proj", "kv_a_proj_with_mqa",
-        "kv_a_layernorm", "o_proj", "idx_wq_b", "idx_wk", "idx_k_norm", "idx_weights",
+        "kv_a_layernorm", "o_proj", "idx_wq_b", "idx_wk", "idx_k_norm", "idx_weights", "head_gate", "out_gate",
     )
-    _tp_tensors = ("w_uk_flat", "w_uv_flat", "idx_kpool_ape", "idx_kpool_gate")
+    _tp_tensors = ("w_uk_flat", "w_uv_flat", "idx_kpool_ape", "idx_kpool_gate", "idx_kpool_value", "idx_kpool_norm", "sinks")
 
     def make_tp_allocation(self, options: dict) -> list[TPAllocation]:
         stc = self.config.stc
@@ -1515,8 +1515,11 @@ class MLAttention(Module):
             if getattr(self, n) is not None:
                 storage += sum(stc.get_tensor_sizes(getattr(self, n).key))
         if self.index_kpool:
-            for n in ("index_kpool_compress_ape", "index_kpool_compress_gate"):
-                storage += sum(stc.get_tensor_sizes(f"{self.key}.{self.key_indexer}.{n}"))
+            names = ("ape", "pool_gate", "pool_value", "pool_norm") if self.index_kpool_mode == "proj" else ("ape", "gate")
+            for n in names:
+                storage += sum(stc.get_tensor_sizes(f"{self.key}.{self.key_indexer}.{self.index_keys[n]}"))
+        if self.key_sinks is not None:
+            storage += self.num_q_heads * 4
         for cl in self.cache_layers:
             storage += cl.storage_size()
         overhead_d = self.hidden_size * (self.out_dtype or torch.half).itemsize
@@ -1580,6 +1583,13 @@ class MLAttention(Module):
                 "index_norm_eps": self.index_norm_eps,
                 "index_kpool": self.index_kpool,
                 "index_kpool_tail": self.index_kpool_tail,
+                "index_kpool_mode": self.index_kpool_mode,
+                "index_keys": self.index_keys,
+                "window": self.window,
+                "key_sinks": self.key_sinks,
+                "key_head_gate": self.head_gate.key if self.head_gate is not None else None,
+                "key_out_gate": self.out_gate.key if self.out_gate is not None else None,
+                "table_rope_settings": self.table_rope_settings,
                 "key_indexer": self.key_indexer,
             },
             "num_q_heads": self.num_q_heads,
@@ -1634,6 +1644,8 @@ class MLAttention(Module):
             module.tp_reduce = True
             module.tp_owner = module.tp_single_owner(local_context, key)
 
+        # Import above verifies whole-layer ownership, never a head shard.
+        module.tp_full_heads = exported["num_q_heads"]
         module.load_local(device)
         torch.cuda.synchronize()
         return module

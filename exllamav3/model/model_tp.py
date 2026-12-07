@@ -670,6 +670,7 @@ class Model_TPMixin:
 
                 # Do module-specific device/process split
                 exported = module.tp_export(self.plan, producer)
+                exported["native_arch"] = config.arch_string
                 self.tp_worker_dispatch_wait_multi(self.active_devices, mp_model_append, (exported,))
                 producer.clear()
 
@@ -726,6 +727,7 @@ class Model_TPMixin:
             "recurrent_slots_scan",
             "recurrent_slots_scan_in",
             "inv_freq",
+            "prev_ids",      # CPU Engram history uses the shared arena too
             "input_ids",     # hash-MoE routing (DeepSeek-V4 bootstrap layers)
         ]:
             p = params.get(tensor_param)

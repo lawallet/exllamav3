@@ -11,7 +11,7 @@ import weakref
 import torch
 from . import native_plan
 from .native_regions import capture
-from .native_hy4_aux import _snapshot, _absent, _cache
+from .native_hy4_aux import _snapshot, _absent, _cache, _blocked
 
 updates_enabled=os.environ.get('EXL3_NATIVE_HY4_INDEX_UPDATE','1')!='0'
 draft_enabled=os.environ.get('EXL3_NATIVE_HY4_DFLY','1')!='0'
@@ -61,20 +61,22 @@ def _build_update(m,layer,x,seq,bt,host,length,pos):
     from .mla_attn import MLAttention
     static=x.clone();seqlens=seq.clone();position=pos.clone()
     plane=layer.get_idx();P=m.index_kpool;D=m.index_head_dim
-    table=torch.zeros((1,plane.shape[0]),device=bt.device,dtype=bt.dtype)
+    batch=x.shape[0]
+    table=torch.zeros((batch,plane.shape[0]),device=bt.device,dtype=bt.dtype)
     table[:,:bt.shape[1]].copy_(bt)
-    n=(host[0]%P+length)//P;state={}
+    completions=tuple((p%P+length)//P for p in host);state={}
     def body():
         k=m._indexer_keys(static,{},0,None,None,None)
         layer.update_idx_direct(seqlens,table,k,length)
-        if n:
-            first=seqlens.view(-1)[0]//P;epp=plane.shape[1]
+        for b,n in enumerate(completions):
+            if not n:continue
+            first=seqlens.view(-1)[b]//P;epp=plane.shape[1]
             tokens=first*P+torch.arange(n*P,device=x.device)
-            rows=table[0,tokens//epp].long()*epp+tokens%epp
+            rows=table[b,tokens//epp].long()*epp+tokens%epp
             members=plane.view(-1,D)[rows].view(n,P,D)
-            shift=position.view(-1)[0]-seqlens.view(-1)[0]
+            shift=position.view(-1)[b]-seqlens.view(-1)[b]
             pooled=MLAttention._kpool_proj(m,members,first,None,shift)
-            layer.update_pool_direct(first.view(1).int(),table,pooled.unsqueeze(0))
+            layer.update_pool_direct(first.view(1).int(),table[b:b+1],pooled.unsqueeze(0))
         state['k']=k
     graph,=capture([body],x.device)
     region=native_plan.ext.NativeCapturedRegion(graph,[static,seqlens,table,position],[state['k']],[2])
@@ -92,42 +94,46 @@ def register(m):
             owner=ref()
             def stock():return original(owner,x,params,layer,seq,bt,host,length,position,positions,position_ids,inv_freq)
             if (not updates_enabled or not native_plan.enabled or not _graphs or layer is None
-                or x.ndim!=3 or x.shape[0]!=1 or not 1<=length<=6 or x.shape[1]!=length
+                or x.ndim!=3 or not 1<=x.shape[0]<=3 or not 1<=length<=6 or x.shape[1]!=length
+                or (x.shape[0]>1 and (length!=1 or getattr(native_plan.ext,'native_region_batched_prefix_abi',0)!=1))
                 or x.dtype!=torch.half or not x.is_cuda or not x.is_contiguous()
-                or seq.device!=x.device or seq.dtype!=torch.int32 or seq.numel()!=1 or not seq.is_contiguous()
-                or bt.ndim!=2 or bt.shape[0]!=1 or bt.dtype!=torch.int32 or bt.device!=x.device or not bt.is_contiguous()
-                or inv_freq is not None or position_ids is not None or len(host)!=1
+                or seq.device!=x.device or seq.dtype!=torch.int32 or seq.numel()!=x.shape[0] or not seq.is_contiguous()
+                or bt.ndim!=2 or bt.shape[0]!=x.shape[0] or bt.dtype!=torch.int32 or bt.device!=x.device or not bt.is_contiguous()
+                or inv_freq is not None or position_ids is not None or len(host)!=x.shape[0]
                 or owner.indexer_mode!='full' or owner.index_kpool_mode!='proj'
-                or any(k in params for k in _absent)
+                or _blocked(owner,params)
                 or any(params.get(k) for k in ('prefill','tp_warmup','autosplit_measure'))
                 or getattr(owner.idx_wk,'lora_a_tensors',None)
-                or (positions is not None and (positions.device!=x.device or positions.dtype!=torch.int32 or positions.numel()!=1))):return stock()
+                or (positions is not None and (positions.device!=x.device or positions.dtype!=torch.int32 or positions.numel()!=x.shape[0] or not positions.is_contiguous()))):return stock()
             plane=layer.get_idx();pool=layer.get_pool()
             if (plane is None or pool is None or plane.dtype!=torch.half or pool.dtype!=torch.half
                 or not plane.is_contiguous() or not pool.is_contiguous() or plane.device!=x.device or pool.device!=x.device
-                or host[0]<0 or host[0]+length>min(bt.shape[1],plane.shape[0])*plane.shape[1]):return stock()
+                or any(not isinstance(p,int) or p<0 or p+length>min(bt.shape[1],plane.shape[0])*plane.shape[1] for p in host)):return stock()
+            with torch.cuda.device(x.device):
+                if torch.cuda.is_current_stream_capturing():return stock()
             # Generator staging pads the table to 16 columns. A final padded
             # group may exceed the physical page count; only the live prefix
             # can be consumed, as bounded above. Keep the captured capacity fixed.
-            if bt.shape[1]>plane.shape[0]:bt=bt[:,:plane.shape[0]]
+            if bt.shape[1]>plane.shape[0]:bt=bt[:,:plane.shape[0]].contiguous()
             cache=_cache(owner);identity=id(layer)
             marker=('update_owner',identity)
             if marker not in cache:
                 cache[marker]=weakref.ref(layer)
                 _watch_layer(layer,ref)
-            key=('update',identity,length,host[0]%owner.index_kpool,x.device,threading.get_ident())
+            completions=tuple((p%owner.index_kpool+length)//owner.index_kpool for p in host)
+            key=('update',identity,length,completions,x.device,threading.get_ident())
             entry=cache.get(key)
             if entry is not None and not entry[0].check(x,params):del cache[key];entry=None
             if entry is None:
                 # Mirror the upstream norm-export contract before capture.
                 if owner.idx_k_norm.key in params.get('export_state_norm_keys',()):return stock()
-                pos=torch.empty((1,),device=x.device,dtype=torch.int32)
+                pos=torch.empty((x.shape[0],),device=x.device,dtype=torch.int32)
                 if positions is None:pos.fill_(position)
-                else:pos.copy_(positions.view(1))
+                else:pos.copy_(positions.view(-1))
                 entry=_build_update(owner,layer,x,seq,bt,host,length,pos);cache[key]=entry
             if positions is None:
                 entry[2].fill_(position);pos=entry[2]
-            else:pos=positions.view(1)
+            else:pos=positions.view(-1)
             return entry[1].run([x,seq,bt,pos])[0]
         m._indexer_update=update
     elif type(m) is HyV4DFlyHead:

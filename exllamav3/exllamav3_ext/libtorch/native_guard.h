@@ -1,6 +1,7 @@
 #pragma once
 #include "../graph.cuh"
 #include <thread>
+#include "native_region.h"
 
 // A compiled fingerprint of qualified Python module bindings. Owners are weak
 // so a plan stored on a module cannot keep that module alive through a cycle.
@@ -19,6 +20,8 @@ struct NativeModuleGuard {
     std::vector<Owner> owners;
     std::vector<TensorBinding> tensors;
     std::vector<py::str> absent, false_keys, norm_keys;
+    std::vector<std::pair<py::str,py::object>> required_params;
+    std::vector<std::shared_ptr<NativeResourceLease>> resources;
     std::vector<int64_t> shape, strides;
     at::ScalarType dtype;
     at::Device device;
@@ -29,4 +32,9 @@ struct NativeModuleGuard {
         std::vector<std::string> absent,std::vector<std::string> false_keys,
         std::vector<std::string> norm_keys);
     bool check(const at::Tensor& x,const py::dict& params);
+    void require_parameter(std::string key,py::object value);
+    void require_resource(std::shared_ptr<NativeResourceLease> resource) {
+        TORCH_CHECK(resource && resource->alive(),"Native guard: closed resource");
+        resources.push_back(std::move(resource));
+    }
 };

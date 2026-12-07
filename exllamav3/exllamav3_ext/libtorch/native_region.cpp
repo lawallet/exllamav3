@@ -3,6 +3,37 @@
 #include <ATen/cuda/CUDAContext.h>
 #include <c10/cuda/CUDAGuard.h>
 #include <algorithm>
+#include <functional>
+
+void NativeResourceLease::register_stream(at::Device device,cudaStream_t stream) {
+    std::lock_guard<std::mutex> lock(mutex);
+    TORCH_CHECK(alive(),"Native resource: closed");
+    auto value=std::make_pair(device,stream);
+    if (std::find(streams.begin(),streams.end(),value)==streams.end()) streams.push_back(value);
+}
+
+void NativeResourceLease::invalidate() {
+    std::lock_guard<std::mutex> lock(mutex);
+    open.store(false);
+    if (drained) return;
+    for (auto [device,stream]:streams) {
+        c10::cuda::CUDAGuard guard(device);
+        AT_CUDA_CHECK(cudaStreamSynchronize(stream));
+    }
+    drained=true;
+}
+
+void NativeCapturedRegion::require_resource(std::shared_ptr<NativeResourceLease> resource) {
+    TORCH_CHECK(resource,"Native region: missing resource lease");
+    resource->register_stream(device,stream);
+    if (std::find(resources.begin(),resources.end(),resource)==resources.end()) {
+        resources.push_back(std::move(resource));
+        // A stable lock order also permits regions sharing several resources.
+        std::sort(resources.begin(),resources.end(),[](const auto& a,const auto& b) {
+            return std::less<NativeResourceLease*>{}(a.get(),b.get());
+        });
+    }
+}
 
 NativeCapturedRegion::NativeCapturedRegion(py::object graph,
     std::vector<at::Tensor> in, std::vector<at::Tensor> out,std::vector<int64_t> prefixes)
@@ -21,8 +52,8 @@ NativeCapturedRegion::NativeCapturedRegion(py::object graph,
         }
     for (auto i:prefix_inputs) {
         TORCH_CHECK(i>=0 && i<(int64_t)inputs.size() && inputs[i].value.dim()>0 &&
-            inputs[i].value.numel()==inputs[i].value.size(-1),
-            "Native region: prefix binding must be a single contiguous row");
+            inputs[i].value.numel()>0,
+            "Native region: prefix binding must contain contiguous nonempty rows");
     }
     auto source=reinterpret_cast<cudaGraph_t>(owner.attr("raw_cuda_graph")().cast<uintptr_t>());
     TORCH_CHECK(source,"Native region: retained graph required");
@@ -41,6 +72,8 @@ NativeCapturedRegion::~NativeCapturedRegion() {
     if (executable) cudaGraphExecDestroy(executable);
 }
 void NativeCapturedRegion::validate(const std::vector<at::Tensor>& values) {
+    for (const auto& resource:resources)
+        TORCH_CHECK(resource->alive(),"Native region: closed resource");
     TORCH_CHECK(std::this_thread::get_id()==thread &&
         at::cuda::getCurrentCUDAStream(device.index()).stream()==stream,
         "Native region: changed thread/stream");
@@ -54,19 +87,46 @@ void NativeCapturedRegion::validate(const std::vector<at::Tensor>& values) {
             b.value.data_ptr()==b.pointer,"Native region: changed fixed binding");
     for (size_t i=0;i<values.size();++i) {
         const auto& t=values[i];const auto& b=inputs[i];
+        TORCH_CHECK(t.defined(),"Native region: incompatible input");
         bool prefix=std::find(prefix_inputs.begin(),prefix_inputs.end(),i)!=prefix_inputs.end();
-        bool layout=prefix ? (t.dim()==(int64_t)b.shape.size() && t.is_contiguous() &&
-            t.numel()==t.size(-1) && t.numel()>0 && t.numel()<=b.value.numel()) :
-            (t.sizes()==at::IntArrayRef(b.shape) && t.strides()==at::IntArrayRef(b.strides));
+        bool layout=t.sizes()==at::IntArrayRef(b.shape) && t.strides()==at::IntArrayRef(b.strides);
+        if (prefix) {
+            layout=t.dim()==(int64_t)b.shape.size() && t.is_contiguous() && t.numel()>0 &&
+                t.size(-1)<=b.shape.back();
+            if (layout) for (int64_t d=0;d<t.dim()-1;++d) layout &= t.size(d)==b.shape[d];
+            // A compact source alias cannot be expanded in place into pitched
+            // destination rows. Reject overlaps before copying any input.
+            if (layout && t.device()==b.device) {
+                auto src=reinterpret_cast<uintptr_t>(t.data_ptr());
+                auto dst=reinterpret_cast<uintptr_t>(b.pointer);
+                bool overlap=src<dst+b.value.nbytes() && dst<src+t.nbytes();
+                layout &= !overlap || (src==dst && t.strides()==at::IntArrayRef(b.strides));
+            }
+        }
         TORCH_CHECK(t.defined() && t.device()==b.device && t.scalar_type()==b.dtype &&
             layout,
             "Native region: incompatible input");
     }
 }
 void NativeCapturedRegion::launch(const std::vector<at::Tensor>& values) {
-    for (size_t i=0;i<values.size();++i) if (values[i].data_ptr()!=inputs[i].pointer)
-        AT_CUDA_CHECK(cudaMemcpyAsync(inputs[i].pointer,values[i].data_ptr(),
-            values[i].nbytes(),cudaMemcpyDeviceToDevice,stream));
+    std::vector<std::unique_lock<std::mutex>> locks;
+    for (const auto& resource:resources) {
+        locks.emplace_back(resource->mutex);
+        TORCH_CHECK(resource->alive(),"Native region: closed resource");
+    }
+    for (size_t i=0;i<values.size();++i) if (values[i].data_ptr()!=inputs[i].pointer) {
+        bool prefix=std::find(prefix_inputs.begin(),prefix_inputs.end(),i)!=prefix_inputs.end();
+        if (prefix && values[i].numel()!=values[i].size(-1)) {
+            size_t width=values[i].size(-1)*values[i].element_size();
+            size_t pitch=inputs[i].shape.back()*values[i].element_size();
+            size_t rows=values[i].numel()/values[i].size(-1);
+            AT_CUDA_CHECK(cudaMemcpy2DAsync(inputs[i].pointer,pitch,values[i].data_ptr(),width,
+                width,rows,cudaMemcpyDeviceToDevice,stream));
+        } else {
+            AT_CUDA_CHECK(cudaMemcpyAsync(inputs[i].pointer,values[i].data_ptr(),
+                values[i].nbytes(),cudaMemcpyDeviceToDevice,stream));
+        }
+    }
     AT_CUDA_CHECK(cudaGraphLaunch(executable,stream));++replays;
 }
 std::vector<at::Tensor> NativeCapturedRegion::run(const std::vector<at::Tensor>& values) {

@@ -12,7 +12,13 @@ _absent = ['capture','quant_preserve','backend','loras','ovr','reconstruct',
            'capture_sens','capture_qmaps','capture_only','moe_affinity','activate_all_experts']
 
 
-def _snapshot(objects, x, references=(), norm_keys=()):
+def _blocked(owner, params):
+    backend=getattr(owner,'_native_hy4_tp_backend',None)
+    return (any(k in params for k in _absent if k!='backend')
+            or ('backend' in params and (backend is None or params['backend'] is not backend)))
+
+
+def _snapshot(objects, x, references=(), norm_keys=(), *, bind_backend=True):
     attributes = list(references); tensors=[]
     # Snapshot only scalar/tensor execution state, never lazy caches, model
     # trees or history. Empty LoRA maps are checked for in-place insertion.
@@ -22,8 +28,13 @@ def _snapshot(objects, x, references=(), norm_keys=()):
                 attributes.append((obj,name,isinstance(value,torch.Tensor) or name in ('bc','inner')))
                 if isinstance(value,torch.Tensor):tensors.append(value)
         if hasattr(obj,'lora_a_tensors'):attributes.append((obj,'lora_a_tensors',False))
-    return native_plan.ext.NativeModuleGuard(attributes,tensors,x,_absent,
+    backend=getattr(objects[0],'_native_hy4_tp_backend',None) if bind_backend else None
+    absent=[k for k in _absent if k!='backend'] if backend is not None else _absent
+    guard=native_plan.ext.NativeModuleGuard(attributes,tensors,x,absent,
         ['prefill','tp_warmup','autosplit_measure'],list(norm_keys))
+    if backend is not None and getattr(native_plan.ext,'native_guard_parameter_abi',0)==1:
+        guard.require_parameter('backend',backend)
+    return guard
 
 
 def _cache(m):
@@ -64,7 +75,7 @@ def register(m):
                 if owner.rope is not None:
                     objects += [owner.rope,owner.rope.rope_settings]
                     refs += [(owner,'rope',True),(owner.rope,'rope_settings',True)]
-                entry=(_snapshot(objects,members,refs),region,first)
+                entry=(_snapshot(objects,members,refs,bind_backend=False),region,first)
                 region.retain(entry[0])
                 cache[key]=entry
             entry[2].fill_(first_pool)
@@ -79,7 +90,7 @@ def register(m):
                 or x.ndim!=4 or not 1<=x.shape[0]<=3 or not 1<=x.shape[1]<=6
                 or x.dtype!=torch.float32 or not x.is_cuda or not x.is_contiguous()
                 or not emb.is_contiguous() or emb.device!=x.device
-                or any(k in params for k in _absent)
+                or _blocked(owner,params)
                 or any(params.get(k) for k in ('prefill','tp_warmup','autosplit_measure'))):return stock()
             children=[getattr(owner,k) for k in ('kv_proj','key_proj','value_proj','value_norm','norm_key','norm_query')]
             norms=[n.key for n in (owner.value_norm,owner.norm_key,owner.norm_query) if n is not None]

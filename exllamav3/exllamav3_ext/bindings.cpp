@@ -387,22 +387,35 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
     m.attr("native_block_plan_v2_abi") = 1;
     m.attr("native_identity_hc_abi") = 1;
     m.attr("native_region_abi") = 1;
+    m.attr("native_region_batched_prefix_abi") = 1;
+    m.attr("native_resource_lease_abi") = 1;
+    m.attr("native_guard_parameter_abi") = 1;
+    m.attr("native_moe_prepared_storage_abi") = 1;
     m.attr("native_guard_sequence_abi") = 1;
+    py::class_<NativeResourceLease,std::shared_ptr<NativeResourceLease>>(m,"NativeResourceLease")
+        .def(py::init<>())
+        .def("invalidate",&NativeResourceLease::invalidate)
+        .def_property_readonly("alive",&NativeResourceLease::alive);
     py::class_<NativeModuleGuard>(m,"NativeModuleGuard")
         .def(py::init<std::vector<std::tuple<py::object,std::string,bool>>,std::vector<at::Tensor>,
              const at::Tensor&,std::vector<std::string>,std::vector<std::string>,std::vector<std::string>>())
-        .def("check",&NativeModuleGuard::check);
+        .def("check",&NativeModuleGuard::check)
+        .def("require_parameter",&NativeModuleGuard::require_parameter)
+        .def("require_resource",&NativeModuleGuard::require_resource);
     py::class_<NativeCapturedRegion>(m,"NativeCapturedRegion")
         .def(py::init<py::object,std::vector<at::Tensor>,std::vector<at::Tensor>,std::vector<int64_t>>(),
              py::arg("graph"),py::arg("inputs"),py::arg("outputs"),py::arg("prefix_inputs")=std::vector<int64_t>{})
         .def("run",&NativeCapturedRegion::run)
         .def("retain",&NativeCapturedRegion::retain)
+        .def("require_resource",&NativeCapturedRegion::require_resource)
         .def_readonly("replays",&NativeCapturedRegion::replays);
     py::class_<NativeCapturedBlock>(m,"NativeCapturedBlock")
         .def(py::init<py::object,py::object,at::Tensor,at::Tensor,at::Tensor>())
         .def("begin",&NativeCapturedBlock::begin)
         .def("complete",&NativeCapturedBlock::complete)
         .def("retain",&NativeCapturedBlock::retain)
+        .def("require_resource",&NativeCapturedBlock::require_resource)
+        .def("abort",&NativeCapturedBlock::abort)
         .def_readonly("complete_mlp",&NativeCapturedBlock::complete_mlp)
         .def_readonly("shape",&NativeCapturedBlock::shape)
         .def_readonly("graph_captures",&NativeCapturedBlock::graph_captures)

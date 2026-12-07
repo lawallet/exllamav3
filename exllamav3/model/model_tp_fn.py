@@ -168,7 +168,10 @@ def mp_model_append(local_context: dict, exported: dict):
     cls = exported["cls"]
     plan = local_context["plan"]
 
+    from ..modules import native_hy4_tp
+    native_hy4_tp.configure_context(local_context, exported.get("native_arch"))
     module = cls.tp_import(local_context, exported, plan[device])
+    native_hy4_tp.register_aux(module, local_context)
     modules.append(module)
     # Gated-residual sites hand a weighted stream copy to their successor; rewire on each append
     from ..modules.hyperconnections import GatedResidual
@@ -249,7 +252,12 @@ def mp_model_forward(
     ]:
         p = params.get(tensor_param)
         if p is not None:
-            params[tensor_param] = consumer.recv(p, cuda = True)
+            host = local_context.get("native_host_metadata", ())
+            params[tensor_param] = consumer.recv(p, cuda = tensor_param not in host)
+
+    history = params.get("prev_ids")
+    if history is not None:
+        params["prev_ids"] = consumer.recv(history, cuda = False)
 
     p = params.get("indexed_embeddings")
     if p is not None:

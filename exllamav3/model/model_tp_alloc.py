@@ -27,6 +27,7 @@ class TPAllocation:
         limit_key: str = None,
         max_devices: int = None,
         affinity_key: str = None,
+        replicated: bool = False,
     ):
         self.key = key
         self.channel_width = channel_width
@@ -45,6 +46,9 @@ class TPAllocation:
         # preceding "full" layer out of that layer's process
         self.affinity_key = affinity_key
 
+        # An indivisible replicated operator needs every active rank to own its
+        # full channel range. Both persistent and transient costs remain full.
+        self.replicated = replicated
         self.current_split = []
 
 
@@ -138,7 +142,13 @@ class TPAllocator:
 
             # Perform split
             channels = c.channels_to_split
-            split = ratio_split(channels, rem_mem_s, chunk_size = 1)
+            if c.replicated:
+                if c.key in self.pinned or c.affinity_key is not None or c.max_devices is not None:
+                    raise ValueError("Replicated TP allocation cannot also have a placement constraint")
+                mask = [i in active_devices for i in range(self.num_devices)]
+                split = [channels if m else 0 for m in mask]
+            else:
+                split = ratio_split(channels, rem_mem_s, chunk_size = 1)
             c.current_split = split
             if c.affinity_key is not None and c.affinity_key not in affinity_dev:
                 owners = [i for i, s in enumerate(split) if s]
@@ -199,8 +209,8 @@ class TPAllocator:
             idx_end = 0
             cw = c.channel_width or 1
             for dev in range(self.num_devices):
-                idx_beg = idx_end
-                idx_end += c.current_split[dev]
+                idx_beg = 0 if c.replicated else idx_end
+                idx_end = idx_beg + c.current_split[dev]
                 plan[dev][key] = (idx_beg * cw, idx_end * cw, c.channel_unit)
         self.plan = plan
         return self.plan

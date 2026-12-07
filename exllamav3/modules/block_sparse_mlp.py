@@ -1197,6 +1197,9 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
         # Latent MoE: the experts (GPU and CPU-resident alike) see the projected input
         if self.latent_in is not None:
             y = self.latent_in.forward(y, params)
+            if getattr(self, "_native_hy4_tp_latent", False) and not params.get("tp_warmup"):
+                backend = params["backend"]
+                backend.broadcast(y, min(backend.active_devices))
 
         # Calibration with every expert active: the routing the model would actually do, as dense per-expert
         # row weights (zero where an expert is not selected), weights the experts' output sensitivity and,
@@ -1593,8 +1596,12 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
         # complete routed sum)
         final_hidden_states = self.cpu_split_combine(final_hidden_states, cpu_partial, cpu_pending, eshape)
 
-        # Latent MoE: project the routed sum back to the residual width (linear, so under TP
-        # each rank's partial sum projects on its own ahead of the reduction)
+        # HY4's half conversion belongs after the complete FP32 routed sum.
+        # Reducing projected/rounded partials changes the model's arithmetic.
+        latent_reduced = self.tp_reduce and getattr(self, "_native_hy4_tp_latent", False)
+        if latent_reduced:
+            from .native_hy4_tp import reduce_latent
+            reduce_latent(self, final_hidden_states, params)
         if self.latent_out is not None:
             final_hidden_states = self.latent_out.forward(final_hidden_states.to(torch.half), params)
 
@@ -1636,7 +1643,10 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
                 final_hidden_states += y
 
         # Output reduction
-        if self.tp_reduce and not pre_norm_reduce:
+        if latent_reduced and not params.get("tp_warmup"):
+            backend = params["backend"]
+            backend.broadcast(final_hidden_states, min(backend.active_devices))
+        if self.tp_reduce and not pre_norm_reduce and not latent_reduced:
             self.tp_collect(
                 params["backend"],
                 final_hidden_states,
@@ -1782,6 +1792,11 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
         tpa_list = [tpa]
         if self.shared_experts:
             sh = self.shared_experts.make_tp_allocation(options)
+            from .native_hy4_tp import latent_module
+            if latent_module(self):
+                for allocation in sh:
+                    allocation.replicated = True
+                    allocation.max_devices = None
             if self.shared_coop_ok():
                 for t in sh:
                     t.max_devices = 1
@@ -1935,6 +1950,8 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
             routed_post_norm = _import("routed_post_norm"),
         )
 
+        from .native_hy4_tp import configure_latent
+        configure_latent(module, local_context)
         module.device = device
         module.e_score_correction_bias = consumer.recv(exported["e_score_correction_bias"], cuda = True)
         if exported.get("e_score_bias_vl") is not None:

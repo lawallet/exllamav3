@@ -48,9 +48,21 @@ NativeModuleGuard::NativeModuleGuard(std::vector<std::tuple<py::object,std::stri
     for (const auto& k:norms) norm_keys.emplace_back(k);
 }
 
+void NativeModuleGuard::require_parameter(std::string key,py::object value) {
+    for (const auto& item:required_params)
+        TORCH_CHECK(item.first.cast<std::string>()!=key,"Native guard: duplicate required parameter");
+    required_params.emplace_back(py::str(key),std::move(value));
+}
+
 bool NativeModuleGuard::check(const at::Tensor& x,const py::dict& params) {
+    for (const auto& resource:resources) if (!resource->alive()) return false;
     if (x.device()!=device || x.scalar_type()!=dtype || x.sizes()!=at::IntArrayRef(shape) ||
         x.strides()!=at::IntArrayRef(strides) || std::this_thread::get_id()!=thread) return false;
+    for (const auto& [key,value]:required_params) {
+        auto current=PyDict_GetItemWithError(params.ptr(),key.ptr());
+        if (PyErr_Occurred()) throw py::error_already_set();
+        if (current!=value.ptr()) return false;
+    }
     for (const auto& k:absent) if (params.contains(k)) return false;
     for (const auto& k:false_keys) {
         auto v=PyDict_GetItemWithError(params.ptr(),k.ptr());

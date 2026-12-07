@@ -391,6 +391,11 @@ class TPBackendNative:
 
 
     def close(self):
+        # A captured collective retains mapped pointers. Close its resource
+        # before unregistering any backing storage, including on explicit close.
+        lease = getattr(self, "native_resource", None)
+        if lease is not None:
+            lease.invalidate()
         if not self.cpu:
             log_tp(self.device, f"Host unregister G")
             cuda_host_unregister(self.ptr_g)
@@ -457,6 +462,13 @@ class TPBackendNative:
 
 
     def all_reduce(self, tensor: torch.Tensor, contribution: bool = True):
+        if getattr(self, "native_fp32_reduce", False) and tensor.dtype == torch.float32:
+            if not contribution:
+                tensor.zero_()
+            ext.pg_all_reduce(self.ptr_g, self.dev_g, self.active_devices,
+                self.device, self.active_devices[0], tensor, self.dev_b,
+                self.shbuf_size, self.abort_flag)
+            return
         # if tensor.numel() * 2 < MAX_CPU_REDUCE:
         ext.pg_all_reduce_cpu(
             self.ptr_g,

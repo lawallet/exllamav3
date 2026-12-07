@@ -41,7 +41,7 @@ def status():
     loaded=bool(c and c.loaded)
     g=c.generator.generator if loaded and c.generator else None
     grams=[dict(key=m.key,mode=m.mode,stats=m.prefetch_stats) for m in c.model
-           if type(m).__name__=='NGramEmbedding'] if loaded else []
+           if type(m).__name__=='NGramEmbedding'] if loaded and not c.model.loaded_tp else []
     return dict(version=md.version('exllamav3'),package=exllamav3.__file__,extension=ext.__file__,
         extension_sha256=hashlib.sha256(Path(ext.__file__).read_bytes()).hexdigest(),
         model_loaded=loaded,ir=native_plan.enabled,visible=os.environ['CUDA_VISIBLE_DEVICES'],ngrams=grams,
