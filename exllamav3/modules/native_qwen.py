@@ -23,7 +23,10 @@ def _mtp_eligible(owner, x, params):
     target = target_ref() if target_ref else None
     if (target is None or (not is_draft and target is not owner) or target.loaded_tp or
         draft.loaded_tp or draft.config.mtp_num_hidden_layers != 1 or
-        target.config.arch_string != 'Qwen4ExpForConditionalGeneration'):
+        target.config.arch_string not in (
+            'Qwen4ExpForConditionalGeneration',
+            'Qwen4MoeForConditionalGeneration',
+            'Qwen4MoeForCausalLM')):
         return False
     # Both components must live on the same GPU. In particular, an individually
     # single-device draft on a second GPU is outside this prototype's scope.

@@ -20,7 +20,7 @@ Markers (skip when the requirement is not met)
     models(*tags)       parametrize over every registry model carrying all the tags (fixture: model_id); roles
                         tagged draft or hf_reference are left out unless a tag names them
     hf                  needs transformers
-    cpu_flags(*flags)   needs these /proc/cpuinfo flags
+    cpu_flags(*flags)   needs these CPU flags (native AVX2 dispatch probe on Windows)
     platform(name)      linux | windows
     slow                skipped unless --slow
     vram(gib)           needs at least this much device memory (model registry entries carry their own)

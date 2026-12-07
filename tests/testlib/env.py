@@ -33,7 +33,10 @@ def has_module(name: str) -> bool:
 
 @functools.cache
 def cpu_flags() -> frozenset[str]:
-    """CPU feature flags as reported by /proc/cpuinfo (empty elsewhere)"""
+    """CPU flags from /proc/cpuinfo, or the native CPU dispatch probe on Windows."""
+    if sys.platform == "win32":
+        from exllamav3.ext import exllamav3_ext as ext
+        return frozenset({"avx2"} if ext.exl3_moe_cpu_has_avx2() else ())
     try:
         with open("/proc/cpuinfo") as f:
             for line in f:

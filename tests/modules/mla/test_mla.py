@@ -113,6 +113,25 @@ def test_mla_nope_decode_matches_prefill(tmp_path, device, nope):
     assert rel_err(step_graph, whole) < 2e-2, f"decode vs prefill rel err {rel_err(step_graph, whole):.3e}"
 
 
+@pytest.mark.parametrize("seed", [0, 57])
+@pytest.mark.parametrize("nope", [128, 256])
+def test_mla_int8_prefill_keeps_attention_inputs_precise(tmp_path, device, monkeypatch, seed, nope):
+    """INT8 remains enabled for the output, without perturbing Q or cached K/V."""
+    from exllamav3.modules.quant import exl3
+    if not getattr(ext, "HAS_INT8_PREFILL", False):
+        pytest.skip("INT8 prefill is CUDA-only")
+    monkeypatch.setattr(exl3, "int8_prefill_mode", 1)
+    calls = {}
+    original = exl3.LinearEXL3.reconstruct_hgemm
+    def record(layer, x, out_dtype, *, allow_int8 = True):
+        calls[layer.key.rsplit(".", 1)[-1]] = allow_int8 and layer._int8_prefill_eligible()
+        return original(layer, x, out_dtype, allow_int8 = allow_int8)
+    monkeypatch.setattr(exl3.LinearEXL3, "reconstruct_hgemm", record)
+    torch.manual_seed(seed)
+    test_mla_nope_decode_matches_prefill(tmp_path, device, nope)
+    assert calls == {"q_proj": False, "kv_a_proj_with_mqa": False, "o_proj": True}
+
+
 @pytest.mark.parametrize("chunk", [PAGE_SIZE, 128, 64])
 def test_mla_chunked_prefill(tmp_path, device, chunk):
     """Chunked prefill must reproduce the single-shot result: the cache carries the context."""

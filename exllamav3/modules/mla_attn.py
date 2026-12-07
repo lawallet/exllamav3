@@ -1010,7 +1010,12 @@ class MLAttention(Module):
 
         # Queries
         _dbg_sync("attend-entry (upstream modules)", x.device)
-        q, q_resid = self.project_q(x, params, return_resid = True)
+        # Keep attention inputs at reconstruction precision. Additional INT8
+        # quantization of both queries and the cached latent compounds through
+        # absorption/softmax and exceeds decode/prefill parity bounds. This local
+        # policy leaves output projections and feed-forward prefill eligible.
+        projection_params = {**params, "int8_prefill": False}
+        q, q_resid = self.project_q(x, projection_params, return_resid = True)
         q = q.view(R, H, self.qk_head_dim)
         if self.l4_beta:
             # Whole query (nope + pe), before the split so the absorbed and MHA paths both
@@ -1021,7 +1026,7 @@ class MLAttention(Module):
 
         # Latent K/V. The normalized latent is what gets cached, matching the reference order
         # (kv_a_layernorm is applied before kv_b_proj would be)
-        ckv_kpe = self.kv_a_proj_with_mqa.forward(x, params)
+        ckv_kpe = self.kv_a_proj_with_mqa.forward(x, projection_params)
         _dbg_sync("kv_a_proj", x.device)
         ckv = self.kv_a_layernorm.forward(
             ckv_kpe[..., :self.kv_lora_rank].contiguous(), params, out_dtype = torch.half
