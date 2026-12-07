@@ -48,6 +48,10 @@ execution slowdown requiring another benchmark campaign.
 - Local master: `1a572759cac402190a9a2b4e0d2cd0bed08c0896`, the release
   plus its Windows cuBLASLt link correction. This is the integration target.
 - Integration branch: `integration/v1.7.0-native-ir-tp-moe`, following previous integrations.
+- Integration merge commit: `9fd61bae3ba50eb040ebb69706a4e1baae5db50a`.
+  Its parents are the original native IR HEAD and the unchanged local master
+  recorded above. A documentation-only follow-up records this resulting SHA;
+  `final-integration-receipt.json` retains final commit and validation provenance.
 - No fetch, pull, push, remote change, master modification or merge back.
 - Original tracked tree was clean; preserve all preexisting untracked files.
 - Corrected prompt requires `CUDA_VISIBLE_DEVICES=2,1,0`. An initial read-only
