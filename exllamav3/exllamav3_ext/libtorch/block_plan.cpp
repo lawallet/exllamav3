@@ -11,8 +11,8 @@ BC_BlockPlan::BC_BlockPlan(std::vector<std::vector<at::Tensor>> weights,
     std::vector<double> hc_eps, std::vector<int64_t> iterations,
     std::vector<std::vector<std::pair<int64_t,int64_t>>> code,
     std::vector<at::Tensor> r, std::shared_ptr<BC_BlockSparseMLP> m,
-    int64_t b, int64_t q)
-    : router(std::move(r)), moe(std::move(m)), batch(b), query(q), rows(b*q)
+    int64_t b, int64_t q, bool deterministic)
+    : router(std::move(r)), moe(std::move(m)), batch(b), query(q), rows(b*q), deterministic_gr(deterministic)
 {
     const auto n = weights.size();
     TORCH_CHECK(n && kinds.size()==n && eps.size()==n && hc_eps.size()==n &&
@@ -250,7 +250,8 @@ at::Tensor BC_BlockPlan::begin_carry(const at::Tensor& x,const c10::optional<at:
 at::Tensor BC_BlockPlan::middle(const at::Tensor& x,const at::Tensor& y) { return execute(1,x,y); }
 void BC_BlockPlan::finish(const at::Tensor& x,const at::Tensor& y) { execute(2,x,y); }
 void BC_BlockPlan::gr(Site& s,const at::Tensor& x,at::Tensor& y) {
-    gr_mix(x,c10::nullopt,s.w[0],s.w[1],s.w[2],s.eps,s.dots,s.post,s.mixed); y=s.mixed;
+    gr_mix(x,c10::nullopt,s.w[0],s.w[1],s.w[2],s.eps,s.dots,s.post,s.mixed,
+           c10::nullopt,c10::nullopt,deterministic_gr); y=s.mixed;
 }
 void BC_BlockPlan::hc(Site& s,const at::Tensor& x,at::Tensor& y) {
     hc_mix(x,s.w[0],s.w[1],s.w[2],s.eps,s.hc_eps,s.iterations,s.dots,s.post,s.comb,s.mixed); y=s.mixed;

@@ -492,6 +492,7 @@ class GatedResidual(Module):
         self.next_site = None       # GatedResidual whose mix follows this site's apply_ (link_sites)
         self._ws_cache = None       # cached decode-class workspace views from g_tensor_cache
         self._xw_cache = None       # cached decode-class weighted stream view from g_tensor_cache
+        self.deterministic_decode = False
 
     @staticmethod
     def _load_proj_weight(config: Config, key_prefix: str, device: torch.device | str) -> torch.Tensor:
@@ -770,7 +771,7 @@ class GatedResidual(Module):
                 post = torch.empty((R, H), dtype = torch.float, device = dev) if self.use_combine else None
                 mixed = torch.empty((R, Dh), dtype = torch.half, device = dev)
             ext.gr_mix(s3, xw, self.proj_h[: self.proj_m], self.upx_h, self.w_h, self.rms_eps, dots, post, mixed,
-                       y_prev, post_prev)
+                       y_prev, post_prev, self.deterministic_decode)
         else:
             sub = _gr_sub_chunk if (_gr_sub_chunk > 0 and R > _gr_sub_chunk) else R
             if self.tiled:
@@ -975,6 +976,11 @@ class GatedResidual(Module):
     def tp_import(local_context, exported, plan):
         consumer = local_context["consumer"]
         module = GatedResidual(config = None, **exported["kwargs"])
+        # FP16 MMA accumulation and its row threshold vary across architectures.
+        # Replicated TP streams must use the existing rank-consistent SIMT path;
+        # homogeneous TP and single-device execution retain upstream selection.
+        module.deterministic_decode = len({torch.cuda.get_device_capability(d)
+                                          for d in local_context["active_devices"]}) > 1
         module.norm_w_raw = consumer.recv(exported["norm_w_raw"], cuda = True)
         down = consumer.recv(exported["down"], cuda = True)
         up = consumer.recv(exported["up"], cuda = True)

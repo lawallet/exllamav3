@@ -20,6 +20,7 @@ struct BC_BlockPlan {
     std::shared_ptr<BC_BlockSparseMLP> moe;
     int64_t batch, query, rows, channels, hidden;
     bool carry_mode = false;
+    const bool deterministic_gr;
     at::Tensor carry_output;
     struct GraphBinding {
         at::Tensor tensor;
@@ -39,7 +40,7 @@ struct BC_BlockPlan {
         std::vector<double> hc_eps, std::vector<int64_t> iterations,
         std::vector<std::vector<std::pair<int64_t,int64_t>>> code,
         std::vector<at::Tensor> router, std::shared_ptr<BC_BlockSparseMLP> moe,
-        int64_t batch, int64_t query);
+        int64_t batch, int64_t query, bool deterministic_gr = false);
     ~BC_BlockPlan();
     void set_graphs(bool enabled);
     void execute_graph(size_t stage, const at::Tensor& residual, at::Tensor y);

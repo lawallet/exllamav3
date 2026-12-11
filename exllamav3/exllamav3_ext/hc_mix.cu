@@ -2321,7 +2321,8 @@ void gr_mix
     c10::optional<at::Tensor> post,      // (R, H) float out, or none (final-mixer form)
     at::Tensor mixed,                    // (R, D) half or float out
     const c10::optional<at::Tensor>& y_prev,     // (R, D) float or half: deferred hc_apply y, or none
-    const c10::optional<at::Tensor>& post_prev   // (R, H) float: deferred hc_apply post, or none
+    const c10::optional<at::Tensor>& post_prev,  // (R, H) float: deferred hc_apply post, or none
+    bool deterministic                         // replicated mixed-architecture TP requires SIMT arithmetic
 )
 {
     const at::cuda::OptionalCUDAGuard device_guard(streams.device());
@@ -2398,7 +2399,7 @@ void gr_mix
 
 #if !defined(USE_ROCM)
         const size_t smem_mma = (size_t) R * (LR + 8) * sizeof(half);
-        if (R >= gr_decode_mma_min_r(streams.device().index()) && (D % 64 == 0) && (LR % 16 == 0) && smem_mma <= 32 * 1024)
+        if (!deterministic && R >= gr_decode_mma_min_r(streams.device().index()) && (D % 64 == 0) && (LR % 16 == 0) && smem_mma <= 32 * 1024)
         {
             half* norm_p = gr_get_norm_buf(streams.device().index(), (size_t) R * 4 * D);
             dim3 grid_n(4, R);

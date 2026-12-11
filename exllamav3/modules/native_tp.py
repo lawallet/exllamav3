@@ -235,7 +235,8 @@ def _streams(block, x, reject):
         if any(type(h) is not GatedResidual for h, _ in sites):
             return reject('gated residual geometry')
         signature = tuple((_tensor_key(h.proj_h), _tensor_key(h.upx_h), _tensor_key(h.w_h),
-                           h.proj_m, h.rms_eps, h.use_combine, h.hidden_size, h.hc_mult, n)
+                           h.proj_m, h.rms_eps, h.use_combine, h.hidden_size, h.hc_mult, n,
+                           getattr(h, 'deterministic_decode', False))
                           for h, n in sites)
         cached = _lookup(block, x, signature)
         if cached is not None:
@@ -257,7 +258,8 @@ def _streams(block, x, reject):
                 bundles, [native_plan.GR_MIX] * 2, eps, [0., 0.], [0, 0],
                 [[(native_plan.GR_MIX, 0)],
                  [(native_plan.APPLY, 0), (native_plan.GR_MIX, 1)],
-                 [(native_plan.APPLY, 1)]], [], None, *x.shape[:2])
+                 [(native_plan.APPLY, 1)]], [], None, *x.shape[:2],
+                any(getattr(h, 'deterministic_decode', False) for h, _ in sites))
     else:
         if tuple(x.shape[2:]) != (4, 4096):
             return reject('HC residual geometry')

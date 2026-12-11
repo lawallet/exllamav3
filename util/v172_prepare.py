@@ -59,6 +59,12 @@ generate('util/validate_v172_runtime.py', 'util/validate_v172_runtime.py', [
      "    unknown = set(a.only) - jobs.keys()"),
 ])
 
+generate('util/validate_v172_runtime.py', 'util/validate_v172_runtime.py', [
+    ("    unknown = set(a.only) - jobs.keys()",
+     "    jobs['v172-gr-ranks'] = (['-m', 'pytest', 'tests/test_v172_gr_rank_consistency.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-gr-ranks.xml')], '2,1,0')\n"
+     "    jobs['v172-gr-integration'] = (['-m', 'pytest', 'tests/test_v172_gr_rank_consistency.py', 'tests/test_native_gr_projection.py', 'tests/test_native_tp.py', 'tests/modules/hyperconnections/test_gated_residual.py', 'tests/kernels/hyperconnections/test_hc_mix_fused.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-gr-integration.xml')], '2,1,0')\n    unknown = set(a.only) - jobs.keys()"),
+])
+
 generate('util/run_v170_campaign.py', 'util/run_v172_campaign.py', [
     ("    env = dict(os.environ, CUDA_VISIBLE_DEVICES='2,1,0', EXL3_NGRAM_STREAM='1',", "    env = {k:v for k,v in os.environ.items() if not k.startswith(('EXL3_', 'EXLLAMAV3_'))}\n    env.update(CUDA_VISIBLE_DEVICES='2,1,0', EXL3_NGRAM_STREAM='1', EXL3_WDDM_MEMORY='1', EXL3_NATIVE_PLAN='1', EXL3_TP_REDUCE_THREADS='1',"),
     ("environment=job.get('env', {}),", "environment={k:v for k,v in job_env.items() if k.startswith(('EXL3_', 'EXLLAMAV3_', 'CUDA_', 'TRITON_', 'OMP_', 'KMP_', 'PYTHON', 'TORCH_'))},"),

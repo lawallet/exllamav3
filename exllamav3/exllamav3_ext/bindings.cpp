@@ -169,7 +169,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
     m.def("gr_mix", &gr_mix, "gr_mix",
           py::arg("streams"), py::arg("wstreams"), py::arg("fn"), py::arg("upt"), py::arg("w"),
           py::arg("rms_eps"), py::arg("dots"), py::arg("post"), py::arg("mixed"),
-          py::arg("y_prev") = py::none(), py::arg("post_prev") = py::none());
+          py::arg("y_prev") = py::none(), py::arg("post_prev") = py::none(),
+          py::arg("deterministic") = false);
     m.def("gr_mix_tiled", &gr_mix_tiled, "gr_mix_tiled",
           py::arg("streams"), py::arg("w"), py::arg("proj_i8"), py::arg("proj_sb"),
           py::arg("up_i8"), py::arg("up_sb"), py::arg("rms_eps"), py::arg("M"),
@@ -492,6 +493,10 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
              std::vector<double>, std::vector<double>, std::vector<int64_t>,
              std::vector<std::vector<std::pair<int64_t,int64_t>>>, std::vector<at::Tensor>,
              std::shared_ptr<BC_BlockSparseMLP>, int64_t, int64_t>())
+        .def(py::init<std::vector<std::vector<at::Tensor>>, std::vector<int64_t>,
+             std::vector<double>, std::vector<double>, std::vector<int64_t>,
+             std::vector<std::vector<std::pair<int64_t,int64_t>>>, std::vector<at::Tensor>,
+             std::shared_ptr<BC_BlockSparseMLP>, int64_t, int64_t, bool>())
         .def("begin", &BC_BlockPlan::begin)
         .def("begin_carry", &BC_BlockPlan::begin_carry)
         .def_readonly("carry_output", &BC_BlockPlan::carry_output)

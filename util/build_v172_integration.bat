@@ -16,7 +16,9 @@ set EXL3_NATIVE_PLAN=1
 set EXL3_TP_REDUCE_THREADS=1
 set PYTHONDONTWRITEBYTECODE=1
 cd /d "%~dp0.."
-if not exist native-results\v1.7.2-integration\package mkdir native-results\v1.7.2-integration\package
-"D:\tabbyAPI\venv\Scripts\python.exe" util\v172_build.py build --build-base native-results\v1.7.2-integration\package\build > native-results\v1.7.2-integration\package\build.log 2>&1
+set V172_BUILD_DIR=native-results\v1.7.2-integration\package
+if not "%~1"=="" set V172_BUILD_DIR=native-results\v1.7.2-integration\%~1
+if not exist "%V172_BUILD_DIR%" mkdir "%V172_BUILD_DIR%"
+"D:\tabbyAPI\venv\Scripts\python.exe" util\v172_build.py build --build-base "%V172_BUILD_DIR%\build" > "%V172_BUILD_DIR%\build.log" 2>&1
 exit /b %errorlevel%
 

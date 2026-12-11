@@ -9,7 +9,8 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT/'native-results/v1.7.2-integration/package'
+OUT = (ROOT/Path(sys.argv[sys.argv.index('--build-base') + 1]).parent).resolve()
+assert OUT.is_relative_to(ROOT/'native-results/v1.7.2-integration')
 sys.path.insert(0, str(ROOT))
 from util.v166_test_progress import pytest_configure
 pytest_configure(None)

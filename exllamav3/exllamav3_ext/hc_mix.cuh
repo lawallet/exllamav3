@@ -133,7 +133,8 @@ void gr_mix
     c10::optional<at::Tensor> post,
     at::Tensor mixed,
     const c10::optional<at::Tensor>& y_prev = c10::nullopt,
-    const c10::optional<at::Tensor>& post_prev = c10::nullopt
+    const c10::optional<at::Tensor>& post_prev = c10::nullopt,
+    bool deterministic = false
 );
 
 // Tiled deterministic GatedResidual mix for prefill row counts (hc_mix_tiled.cu)

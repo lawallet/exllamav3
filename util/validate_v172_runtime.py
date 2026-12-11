@@ -487,6 +487,8 @@ def main():
         cases.write_text('\n'.join(summary['skipped']), encoding='utf-8')
         jobs['skip-audit'] = (['-m', 'pytest', '@'+str(cases), '--slow', '-q', '-rs', '-p', 'util.v166_test_progress',
             '--tb=short', '--junitxml='+str(out/'skip-audit.xml')], '2,1,0')
+    jobs['v172-gr-ranks'] = (['-m', 'pytest', 'tests/test_v172_gr_rank_consistency.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-gr-ranks.xml')], '2,1,0')
+    jobs['v172-gr-integration'] = (['-m', 'pytest', 'tests/test_v172_gr_rank_consistency.py', 'tests/test_native_gr_projection.py', 'tests/test_native_tp.py', 'tests/modules/hyperconnections/test_gated_residual.py', 'tests/kernels/hyperconnections/test_hc_mix_fused.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-gr-integration.xml')], '2,1,0')
     unknown = set(a.only) - jobs.keys()
     if unknown: parser.error(f'Unknown gates: {unknown}')
     runs = []
