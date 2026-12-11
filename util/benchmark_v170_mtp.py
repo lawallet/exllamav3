@@ -5,7 +5,7 @@ explicit frozen warmup-calibration snapshot, not prior measured-request state.
 Baseline clean runs use the untouched installed package. Explicit experimental
 arms identify and restore their process-local hooks; profiling is separate.
 """
-import argparse,copy,ctypes,gc,hashlib,json,os,subprocess,sys,time
+import argparse,copy,ctypes,gc,hashlib,json,os,shutil,struct,subprocess,sys,time
 from collections import Counter
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
@@ -20,11 +20,37 @@ MODELS={
 MODELS['qwen-tp']=MODELS['qwen']
 MODELS['deepseek4-tp']=('D:/tabbyAPI/models/turboderp_DeepSeek-V4-Flash-0731-exl3_3.04bpw',65536,256,None)
 
+def windows_thread_status():
+    """Endpoint-only scheduling metadata; never changes affinity or priority."""
+    if sys.platform != 'win32':return None
+    class Processor(ctypes.Structure):
+        _fields_=[('group',ctypes.c_ushort),('number',ctypes.c_ubyte),('reserved',ctypes.c_ubyte)]
+    class GroupAffinity(ctypes.Structure):
+        _fields_=[('mask',ctypes.c_size_t),('group',ctypes.c_ushort),('reserved',ctypes.c_ushort*3)]
+    kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+    kernel.GetCurrentThread.restype=kernel.GetCurrentProcess.restype=ctypes.c_void_p
+    kernel.GetCurrentProcessorNumberEx.argtypes=[ctypes.POINTER(Processor)]
+    kernel.GetThreadGroupAffinity.argtypes=[ctypes.c_void_p,ctypes.POINTER(GroupAffinity)]
+    kernel.GetThreadPriority.argtypes=[ctypes.c_void_p]
+    kernel.GetPriorityClass.argtypes=[ctypes.c_void_p]
+    processor=Processor();affinity=GroupAffinity();thread=kernel.GetCurrentThread()
+    kernel.GetCurrentProcessorNumberEx(ctypes.byref(processor))
+    if not kernel.GetThreadGroupAffinity(thread,ctypes.byref(affinity)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return dict(group=processor.group,processor=processor.number,
+        affinity_group=affinity.group,affinity_mask=hex(affinity.mask),
+        thread_priority=kernel.GetThreadPriority(thread),
+        process_priority_class=kernel.GetPriorityClass(kernel.GetCurrentProcess()))
+
 def omp(context=None,value=0):
+    import torch
     lib=ctypes.CDLL('libiomp5md.dll');lib.kmp_set_blocktime.argtypes=[ctypes.c_int]
     lib.kmp_set_blocktime.restype=None;lib.kmp_get_blocktime.restype=ctypes.c_int
     lib.kmp_set_blocktime(value);actual=lib.kmp_get_blocktime();assert actual==value
-    return dict(pid=os.getpid(),milliseconds=actual,device=context.get('device') if context else 'parent')
+    return dict(pid=os.getpid(),milliseconds=actual,device=context.get('device') if context else 'parent',
+        torch_threads=torch.get_num_threads(), windows_thread=windows_thread_status(),
+        environment={k:v for k,v in os.environ.items()
+        if k.startswith(('EXL3_', 'EXLLAMAV3_', 'CUDA_VISIBLE', 'TRITON_CACHE', 'OMP_', 'KMP_'))})
 
 def isolate_triton_cache(context, root):
     from triton import knobs
@@ -45,7 +71,8 @@ def set_mode(context, enabled, graphs=True):
 
 def omp_readback(context=None):
     lib=ctypes.CDLL('libiomp5md.dll');lib.kmp_get_blocktime.restype=ctypes.c_int
-    return dict(pid=os.getpid(),milliseconds=lib.kmp_get_blocktime(),device=context.get('device') if context else 'parent')
+    return dict(pid=os.getpid(),milliseconds=lib.kmp_get_blocktime(),device=context.get('device') if context else 'parent',
+        windows_thread=windows_thread_status())
 
 def gpu_snapshot():
     return subprocess.check_output(['nvidia-smi','--query-gpu=index,uuid,name,pstate,clocks.sm,clocks.mem,power.draw,utilization.gpu,memory.used,memory.free',
@@ -70,13 +97,18 @@ def cpu_offload_snapshot(*models):
 
 def rank_memory(context,reset=False):
     import torch
+    import exllamav3
+    from exllamav3.ext import exllamav3_ext
     device=context['device']
     free,total=torch.cuda.mem_get_info(device)
     if reset:torch.cuda.reset_peak_memory_stats(device)
     return dict(device=device,pid=os.getpid(),allocated=torch.cuda.memory_allocated(device),
         reserved=torch.cuda.memory_reserved(device),peak=torch.cuda.max_memory_allocated(device),
         physical_free=free,physical_total=total,torch_threads=torch.get_num_threads(),
-        reduction_threads_setting=os.environ.get('EXL3_TP_REDUCE_THREADS','default'))
+        reduction_threads_setting=os.environ.get('EXL3_TP_REDUCE_THREADS','default'),
+        package=exllamav3.__file__, extension=exllamav3_ext.__file__,
+        backend=type(context['backend']).__name__,
+        direct_max_wire=getattr(context['backend'],'direct_max_wire',None))
 
 def tp_diagnostic(context,action,destination,trace):
     import cProfile
@@ -122,6 +154,10 @@ def main():
     ap.add_argument('--tp-devices',type=int,nargs='+')
     ap.add_argument('--cuda-visible-devices',help='Expected visibility mask; preserve all devices in this mask')
     ap.add_argument('--prompt-json',type=Path,help='Recovered short prompt fixture with text and token IDs')
+    ap.add_argument('--compiler-cache-from',type=Path,
+        help='Clone completed same-package rank compiler caches for a bounded follow-up')
+    ap.add_argument('--tune-from',type=Path,
+        help='Explicit diagnostic cooperative-cache selection; requires a same-package completed seed')
     ap.add_argument('--profile',action='store_true');ap.add_argument('--trace',action='store_true')
     ap.add_argument('--telemetry',action='store_true');a=ap.parse_args()
     out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
@@ -149,6 +185,24 @@ def main():
     from exllamav3.version import __version__
     assert __version__==a.version and Path(exllamav3.__file__).parent==a.package.resolve()/'exllamav3'
     assert Path(ext.__file__).parent==a.package.resolve()
+    assert not a.tune_from or a.compiler_cache_from
+    if a.compiler_cache_from:
+        seed=a.compiler_cache_from.resolve()
+        assert json.loads((seed/'complete.json').read_text())['success']
+        old=json.loads((seed/'environment.json').read_text())
+        assert old['version']==__version__ and Path(old['package']).resolve()==Path(exllamav3.__file__).resolve()
+        assert old['extension_sha256']==hashlib.sha256(Path(ext.__file__).read_bytes()).hexdigest()
+        shutil.copytree(seed/'triton',out/'triton')
+        provenance=dict(source=str(seed),same_package_path=True,same_version=True,
+            extension_sha256=old['extension_sha256'],compiler_files=sum(p.is_file() for p in (out/'triton').rglob('*')))
+        if a.tune_from:
+            data=a.tune_from.read_bytes()
+            assert struct.unpack('<8sII',data[:16])==(b'EX3ATUNE',1,32) and (len(data)-16)%32==0
+            destination=Path(os.environ['EXLLAMAV3_TUNE_CACHE'])
+            assert not destination.exists(), 'Diagnostic cache must have a fresh destination'
+            destination.write_bytes(data)
+            provenance.update(tuning_source=str(a.tune_from.resolve()),tuning_sha256=hashlib.sha256(data).hexdigest())
+        save('cache-provenance.json',provenance)
     assert os.environ['CUDA_VISIBLE_DEVICES']=='2,1,0'
     if a.tp_devices is not None:
         assert a.case.endswith('-tp') and len(a.tp_devices)>=2 and len(set(a.tp_devices))==len(a.tp_devices)
@@ -362,7 +416,8 @@ def main():
                 runtime_after=[omp_readback()]
                 if model.loaded_tp:
                     runtime_after += [model.tp_worker_dispatch_single(d,omp_readback,()) for d in model.active_devices+[-1] if d!=model.tp_output_device]
-                assert all(r['milliseconds']==block for r in runtime_after),runtime_after
+                expected_block=block['milliseconds'] if isinstance(block,dict) else block
+                assert all(r['milliseconds']==expected_block for r in runtime_after),runtime_after
                 if profiler:profiler.close()
                 assert ending is not None
                 stats=list(job.draft_stats);windows=Counter(x[1] for x in stats);accepted=Counter(x[2] for x in stats)

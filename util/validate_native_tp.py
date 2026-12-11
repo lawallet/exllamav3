@@ -253,6 +253,7 @@ def main():
     p.add_argument('--runs', type=int, default=3)
     p.add_argument('--reload', action='store_true')
     p.add_argument('--triton-cache-root', help='optional validation-only cache directory per TP rank')
+    p.add_argument('--tp-plan-from', help='Reuse an exact saved TP allocation for a matched diagnostic')
     p.add_argument('--profile', action='store_true', help='profile timed regions; reported timings are instrumented')
     p.add_argument('--generator', action='store_true', help='also test concurrent generation and prompt-cache reuse')
     p.add_argument('--mtp', action='store_true', help='attach the existing single-device MTP draft for generator tests')
@@ -274,6 +275,31 @@ def main():
     if a.tp_devices is not None:
         assert not a.single and len(a.tp_devices)>=2 and len(set(a.tp_devices))==len(a.tp_devices)
         assert all(0<=d<torch.cuda.device_count() for d in a.tp_devices)
+    if a.tp_plan_from:
+        assert not a.single
+        from exllamav3.model.model_tp_alloc import TPAllocator
+        expected_plan = [{key: tuple(value) for key, value in rank.items()}
+                         for rank in json.loads(Path(a.tp_plan_from).read_text())]
+        compile_plan = TPAllocator.compile_tp_plan
+        def pinned_compile(allocator):
+            automatic = compile_plan(allocator)
+            assert len(automatic) == len(expected_plan)
+            assert all(a.keys() == b.keys() for a, b in zip(automatic, expected_plan))
+            (a.output/'automatic-allocation.json').write_text(json.dumps(automatic, indent=2))
+            for component in allocator.components:
+                desired = [rank[component.key] for rank in expected_plan]
+                current = [rank[component.key] for rank in automatic]
+                width = component.channel_width or 1
+                assert all(unit == component.channel_unit and end >= begin >= 0
+                           and (end-begin) % width == 0 for begin, end, unit in desired)
+                assert sum(end-begin for begin, end, _ in desired) == sum(
+                    end-begin for begin, end, _ in current)
+                assert max(end for _, end, _ in desired) == max(end for _, end, _ in current)
+                component.current_split = [(end-begin)//width for begin, end, _ in desired]
+            result = compile_plan(allocator)
+            assert result == expected_plan, 'Requested allocation violates allocator geometry'
+            return result
+        TPAllocator.compile_tp_plan = pinned_compile
     if not a.single and torch.cuda.device_count() < 2:
         p.error('TP validation requires at least two visible GPUs; one-rank TP is prohibited')
     if a.single and torch.cuda.device_count() != 1:

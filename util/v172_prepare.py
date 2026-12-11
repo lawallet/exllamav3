@@ -94,6 +94,8 @@ generate('util/validate_v172_runtime.py', 'util/validate_v172_runtime.py', [
 ])
 
 generate('util/validate_v172_runtime.py', 'util/validate_v172_runtime.py', [
+    ("    if not a.test_cache_from and set(a.only) <= correctness_models:",
+     "    if not a.test_cache_from and not a.isolated_tuning and set(a.only) <= correctness_models:"),
     ("    (stage/'doc').mkdir()", """    if any(name.startswith('nemotron-') for name in a.only):
         validator = stage/'util/validate_native_moe.py'
         source = validator.read_text(encoding='utf-8')
@@ -116,6 +118,87 @@ generate('util/validate_v172_runtime.py', 'util/validate_v172_runtime.py', [
         if name.startswith('nemotron-') and effective.exists():
             tune = Path(json.loads(effective.read_text())['environment']['EXLLAMAV3_TUNE_CACHE'])
         runs.append(dict(name=name, args=cmd"""),
+])
+
+generate('util/validate_v172_runtime.py', 'util/validate_v172_runtime.py', [
+    ("    parser.add_argument('--glm-single-reason',", """    parser.add_argument('--openmp-blocktime-ms', type=int,
+        help='Explicit established OpenMP policy; actual worker policy is recorded separately')
+    parser.add_argument('--performance-cache-from', type=Path,
+        help='Copy exact-payload compiler and tuning artifacts for a matched policy control')
+    parser.add_argument('--allow-interrupted-cache', action='store_true',
+        help='Require recorded interruption evidence when reusing an unfinished control cache')
+    parser.add_argument('--tp-plan-from', type=Path,
+        help='Pin the model gate to an existing validated allocation for a matched diagnostic')
+    parser.add_argument('--diagnostic-policy', action='append', default=[],
+        choices=['EXL3_TP_DIRECT_AR=0', 'EXL3_TP_DIRECT_AR=1',
+                 'EXL3_MOE_SHARED_STREAM=0', 'EXL3_MOE_SHARED_STREAM=1'],
+        help='Explicit recorded performance ablation; never implied by the normal gate')
+    parser.add_argument('--glm-reduce-policy', choices=['upstream', 'cpu'],
+        help='Explicit GLM deployment policy; cpu selects the existing one-thread CPU helper')
+    parser.add_argument('--glm-shared-stream', choices=['auto', 'main'],
+        help='Explicit GLM shared-expert scheduling policy for normal deployment verification')
+    parser.add_argument('--glm-single-reason',"""),
+    ("    requested = list(a.only)", """    if a.openmp_blocktime_ms is not None:
+        assert a.openmp_blocktime_ms >= 0
+    if a.performance_cache_from:
+        assert not a.test_cache_from and not a.isolated_tuning and a.record_worker_env
+        assert len(a.only) == 1 and a.only[0] in ('glm-two', 'qwen-two', 'deepseek-two')
+    assert not a.allow_interrupted_cache or a.performance_cache_from
+    if a.tp_plan_from:
+        assert len(a.only) == 1 and a.only[0] in ('glm-two', 'qwen-two', 'deepseek-two')
+    if a.diagnostic_policy:
+        assert a.record_worker_env and a.performance_cache_from and a.tp_plan_from
+        assert a.openmp_blocktime_ms == 0 and len(a.only) == 1
+        assert a.only[0] in ('glm-two', 'qwen-two', 'deepseek-two')
+        keys = [item.split('=', 1)[0] for item in a.diagnostic_policy]
+        assert len(keys) == len(set(keys)), 'Duplicate diagnostic policy'
+    if a.glm_reduce_policy:
+        assert a.only == ['glm-two'] and a.record_worker_env and a.openmp_blocktime_ms == 0
+        assert not a.diagnostic_policy, 'Deployment verification must not include diagnostic overrides'
+    assert not a.glm_shared_stream or a.glm_reduce_policy
+    requested = list(a.only)"""),
+    ("            '    import os, torch\\n'", """            '    import os, torch\\n'
+            '    from exllamav3.util.openmp import openmp_status\\n'"""),
+    ("'        torch_threads=torch.get_num_threads(), environment=", "'        torch_threads=torch.get_num_threads(), openmp=openmp_status(), environment="),
+    ("    before = payload()", """    before = payload()
+    if a.performance_cache_from:
+        seed = a.performance_cache_from.resolve()
+        seed_inputs = seed/'inputs.json'
+        assert json.loads(seed_inputs.read_text())['hashes'] == before, 'Performance seed payload mismatch'
+        shutil.copytree(seed/'triton', out/'triton')
+        if a.allow_interrupted_cache:
+            assert not (seed/'runs.json').exists() and not (seed/'passed.json').exists()
+            run = json.loads((seed/'interruption.json').read_text())
+            assert not run['completed']
+        else:
+            run, = [r for r in json.loads((seed/'runs.json').read_text()) if r['name'] == a.only[0]]
+            assert run['returncode'] == 0
+        tuning = Path(run['tuning_cache'])
+        data = tuning.read_bytes()
+        assert hashlib.sha256(data).hexdigest() == run['tuning_sha256']
+        import struct
+        assert struct.unpack('<8sII', data[:16]) == (b'EX3ATUNE', 1, 32) and (len(data)-16) % 32 == 0
+        shutil.copy2(tuning, out/(a.only[0]+'-tune.bin'))
+        (out/'performance-cache-provenance.json').write_text(json.dumps(dict(
+            source=str(seed), exact_payload_match=True,
+            source_input_sha256=hashlib.sha256(seed_inputs.read_bytes()).hexdigest(),
+            tuning_sha256=run['tuning_sha256'], source_complete=not a.allow_interrupted_cache,
+            purpose='matched policy control'), indent=2))"""),
+    ("    if not a.test_cache_from and not a.isolated_tuning and set(a.only) <= correctness_models:",
+     "    if not a.test_cache_from and not a.performance_cache_from and not a.isolated_tuning and set(a.only) <= correctness_models:"),
+    ("        tune = out/(name+'-tune.bin')\n        if a.isolated_tuning:", """        if a.openmp_blocktime_ms is not None:
+            job_env['EXL3_OMP_BLOCKTIME_MS'] = str(a.openmp_blocktime_ms)
+        if a.tp_plan_from:
+            cmd = [*cmd, '--tp-plan-from', str(a.tp_plan_from.resolve())]
+        for item in a.diagnostic_policy:
+            key, value = item.split('=', 1)
+            job_env[key] = value
+        if a.glm_reduce_policy:
+            job_env['EXL3_TP_DIRECT_AR'] = '0' if a.glm_reduce_policy == 'cpu' else '1'
+        if a.glm_shared_stream == 'main':
+            job_env['EXL3_MOE_SHARED_STREAM'] = '0'
+        tune = out/(name+'-tune.bin')
+        if a.isolated_tuning or a.performance_cache_from:"""),
 ])
 
 generate('util/run_v170_campaign.py', 'util/run_v172_campaign.py', [
