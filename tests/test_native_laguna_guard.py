@@ -112,6 +112,7 @@ class TestLaguna(unittest.TestCase):
     def test_export_before_scale_and_residual_param(self):
         from exllamav3.modules import TransformerBlock, transformer
         b = TransformerBlock.__new__(TransformerBlock)
+        b.attn_hc = b.mlp_hc = None
         b.layer_idx, b.out_dtype, b.layer_scalar_f = 0, None, 0.5
         b.attn = NS(forward=lambda x, p: x)
         def mlp(x, p):

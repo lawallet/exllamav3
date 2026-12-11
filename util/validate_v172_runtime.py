@@ -24,11 +24,14 @@ def main():
     parser.add_argument('--version', required=True)
     parser.add_argument('--isolated-tuning', action='store_true',
         help='start each gate with a fresh private GEMM tuning cache for idle-GPU performance controls')
+    parser.add_argument('--resume-progress', type=Path, help='Resume failed/unrun suite cases after an interrupted process')
     parser.add_argument('--test-cache-from', type=Path,
         help='clone a previous correctness run cache; never allowed for model performance gates')
     parser.add_argument('--glm-single-reason',
         help='specific shared-IR check or regression requiring GLM on one GPU; never a performance target')
     a = parser.parse_args()
+    if a.resume_progress:
+        assert a.only == ['suite'] and a.resume_progress.is_file()
     requested = list(a.only)
     skipped = {}
     if 'glm-single' in a.only and not a.glm_single_reason:
@@ -458,8 +461,16 @@ def main():
         'tests/kernels/moe_cpu_host/test_moe_flags.py::test_kernel_wait_timeout_sets_abort',
         '--slow', '-q', '-p', 'util.v166_test_progress', '--tb=short',
         '--junitxml='+str(out/'wait-timeout.xml')], '2')
-    jobs['v172-contracts'] = (['-m', 'pytest', 'tests/test_v172_compatibility.py', 'tests/generator/test_prefill_scheduling.py', 'tests/generator/test_failure_containment.py', 'tests/cache/test_disk_cache.py::test_unreadable_checkpoint_falls_back_to_a_lower_one', 'tests/test_native_upstream_residual.py', 'tests/test_native_hy4_tp_contracts.py', 'tests/tp/test_tp_export_mla.py', 'tests/modules/moe/test_grouped_dispatch_once.py', 'tests/kernels/hyperconnections/test_attn_res.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-contracts.xml')], '2,1,0')
-    jobs['v172-cpu-fixtures'] = (['-m', 'pytest', 'tests/cache/test_disk_cache.py::test_unreadable_checkpoint_falls_back_to_a_lower_one', 'tests/generator/test_prefill_scheduling.py', 'tests/generator/test_failure_containment.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-cpu-fixtures.xml')], '2,1,0')
+    jobs['v172-contracts'] = (['-m', 'pytest', 'tests/test_v172_compatibility.py', 'tests/generator/test_prefill_scheduling.py', 'tests/generator/test_failure_containment.py', 'tests/cache/test_disk_cache.py::test_unreadable_checkpoint_falls_back_to_a_lower_one', 'tests/modules/draft/test_dflash2.py::test_tp_target_is_supported_during_attach', 'tests/test_native_upstream_residual.py', 'tests/test_native_hy4_tp_contracts.py', 'tests/tp/test_tp_export_mla.py', 'tests/modules/moe/test_grouped_dispatch_once.py', 'tests/kernels/hyperconnections/test_attn_res.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-contracts.xml')], '2,1,0')
+    jobs['v172-cpu-fixtures'] = (['-m', 'pytest', 'tests/cache/test_disk_cache.py::test_unreadable_checkpoint_falls_back_to_a_lower_one', 'tests/modules/draft/test_dflash2.py::test_tp_target_is_supported_during_attach', 'tests/generator/test_prefill_scheduling.py', 'tests/generator/test_failure_containment.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-cpu-fixtures.xml')], '2,1,0')
+    jobs['v172-fixture-final'] = (['-m', 'pytest',
+        'tests/moe_cpu/test_tier_dispatch.py',
+        'tests/test_native_deepseek_guard.py::TestDeepseek::test_registered_dispatch_keeps_exports_and_propagates_stage_errors',
+        'tests/test_native_devstral_guard.py::TestDevstral::test_export_before_scale_and_residual_param',
+        'tests/test_native_gemma_guard.py::TestGemma::test_export_before_scale_and_residual_param',
+        'tests/test_native_laguna_guard.py::TestLaguna::test_export_before_scale_and_residual_param',
+        'tests/test_v170_compatibility.py::test_generated_page_completes_another_jobs_pending_prefill',
+        '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-fixture-final.xml')], '2,1,0')
     unknown = set(a.only) - jobs.keys()
     if unknown: parser.error(f'Unknown gates: {unknown}')
     runs = []
@@ -479,6 +490,8 @@ def main():
             # specific test requires it. Only this historical comparison uses
             # that exception; production and all other gates retain 2,1,0.
             job_env['CUDA_VISIBLE_DEVICES'] = '2,0,1'
+        if a.resume_progress:
+            job_env['EXL3_TEST_RESUME'] = str(a.resume_progress.resolve())
         if cmd[0] == 'util/hy4_gate_entry.py':
             job_env['EXL3_NATIVE_PLAN'] = '1'
         (out/(name+'-environment.json')).write_text(json.dumps({k:v for k,v in job_env.items() if k.startswith(('EXL3_', 'EXLLAMAV3_', 'CUDA_', 'TRITON_', 'OMP_', 'KMP_', 'PYTHON', 'TORCH_'))}, indent=2))

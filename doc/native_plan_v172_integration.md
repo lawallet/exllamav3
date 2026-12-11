@@ -70,6 +70,8 @@ Primary visibility is `CUDA_VISIBLE_DEVICES=2,1,0`: logical 0 and 1 are 96-GB RT
 
 Relevant processes explicitly use `EXL3_WDDM_MEMORY=1`, `EXL3_TP_REDUCE_THREADS=1`, and `EXL3_NGRAM_STREAM=1`. Native model runs start with `EXL3_NATIVE_PLAN=1`; paired stock/native harnesses explicitly toggle parent and worker modes. The fixture-based pytest suite starts with native mode disabled and exercises its own opt-in/guard cases. Process environment records accompany each run. No diagnostic environment is inherited into the normal verification harness. Explicit oracle instrumentation is identified separately.
 
+The existing collective fixture has a documented device-mask exception: its two-ranks-on-one-physical-GPU case assigns different ordinal lists to the ranks, using `single_device_ranks()` in `tests/testlib/tp_native.py`. Its CPU-only helper has empty CUDA visibility. These are kernel protocol tests, not one-rank TP model inference or alternate deployment placement. Ordinary model/HTTP gates retain `2,1,0`. The established MTP driver reads reduction-thread policy back from workers, while model diagnostics verify rank UUIDs, selected native plans and graph activity.
+
 The established MSVC 14.44 toolchain is present. Visual Studio's LLVM directory contains clang-format/clang-tidy, but no clang-cl compiler. Upstream `EXL3_MOE_CLANG_CL` is optional; unset retains MSVC and ABI-compatible CPU dispatch. Initial build uses that existing configuration. CPU kernel correctness and compiler limitations will be recorded from actual results. No compiler/dependency replacement is made just to simplify integration.
 
 The updated cooperative autotuner uses version 7 cache salting, actual-device shared-memory limits, staged shape/grid selection, and allocator-backed L2 thrashing with smaller-buffer/OOM fallback. Cold tuning must occur before graph capture. Native warmup and capture preparation remain in place. Private integration caches separate new tuning from historical performance evidence; ordinary cold timings are not compared as warmed throughput.
@@ -93,6 +95,21 @@ The first focused run passed 162 tests and six subtests, with two failures in a 
 Installed-wheel validation will reuse the HY4 single/TP2/TP3 HTTP procedure and the existing Nemotron MTP B1-4 HTTP audit. The latter pins its existing single-device workload to logical GPU 0 under the required three-device visibility; its staged visibility assertion and Windows bootstrap are adapted accordingly. Audit timings are not performance benchmarks. Persistent Tabby configuration and authentication files are hash-checked around each server run.
 
 Model results, acceptance, long-context gates, incidental timings and actual TabbyAPI requests: pending.
+
+### Broad regression suite
+
+The reconciled broad suite has **8,321 passed and 573 skipped**, with no unresolved failures or missing collected cases. `broad-suite-summary.json` reconciles all 8,894 collected test identities across the original journal, interrupted-run continuation, and targeted reruns. The server restart interrupted the original run near 92%; no test process survived. The established resume plugin selected failed and unfinished cases only, with compiler caches admitted only after an exact runtime-payload hash match.
+
+Verification compatibility corrections:
+
+- Grouped-MoE's test stub accepts the new `fhs_ext` keyword; dispatch-count/equality assertions are unchanged.
+- Disk-cache and generated-page fixtures initialize the new cache-salt field. Generator stubs supply a model configuration with no CPU workers for upstream decode polling. DFlash2's manually allocated drafter initializes its verifier-parameter dictionary.
+- Four native export/error-propagation fixtures initialize hyperconnection fields that real `TransformerBlock` constructors already provide.
+- The shared MLA numerical check is separated from the upstream FP16-reference wrapper. The local precision-policy test still enables INT8 for the output projection, requires FP16 Q/KV inputs, and retains both the 0.003 graph/dispatch and 0.02 decode/prefill limits. All four seed/head-width cases pass.
+- New upstream CPU-tier tests assumed the last supported variant was the static heuristic. On this MSVC build the list ends in `avx2_sk`, while the documented non-split heuristic is `avx2`. Expectations now exclude split-K variants from the static heuristic, retaining all tier selection, layout, capability, benchmark and live-layer-lock assertions. All 13 targeted fixture/tier checks pass.
+- Four unchanged warning tests encounter the previously documented `unittest.assertWarns`/Transformers lazy-import interaction (`torchvision` is absent) after broad-suite imports. The established fresh-process gate passes all 32 tests and 13 subtests, including these four. No dependency change or warning suppression was used.
+
+The separately selected slow tests, CPU flags, per-GPU MGEMM and model-site gates are still in progress. Final totals will reconcile their overlap with broad-suite skips; subtest events are recorded separately rather than inflating unique test counts.
 
 ## Remaining issues
 

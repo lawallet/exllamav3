@@ -11,14 +11,31 @@ def generate(source_name, destination, replacements):
     (ROOT / destination).write_text(source, encoding='utf-8')
 
 generate('util/validate_v170_runtime.py', 'util/validate_v172_runtime.py', [
+    ("    parser.add_argument('--test-cache-from', type=Path,",
+     "    parser.add_argument('--resume-progress', type=Path, help='Resume failed/unrun suite cases after an interrupted process')\n    parser.add_argument('--test-cache-from', type=Path,"),
+    ("    requested = list(a.only)",
+     "    if a.resume_progress:\n        assert a.only == ['suite'] and a.resume_progress.is_file()\n    requested = list(a.only)"),
     ("if a.version.startswith('1.7.0'):", "if a.version.startswith(('1.7.0', '1.7.2')):"),
     ("evidence = ROOT/'native-results/v1.7.0-integration'", "evidence = ROOT/'native-results/v1.7.2-integration'"),
     ("*sorted((evidence/'candidate-models').glob('*'))", "*sorted((evidence/'gates').glob('*'))"),
     ("env = dict(os.environ, CUDA_VISIBLE_DEVICES='2,1,0', EXL3_NGRAM_STREAM='1', EXL3_NATIVE_PLAN='0',",
      "env = {k:v for k,v in os.environ.items() if not k.startswith(('EXL3_', 'EXLLAMAV3_'))}\n    env.update(CUDA_VISIBLE_DEVICES='2,1,0', EXL3_WDDM_MEMORY='1', EXL3_TP_REDUCE_THREADS='1', EXL3_NGRAM_STREAM='1', EXL3_NATIVE_PLAN='0',"),
-    ("        tune = out/(name+'-tune.bin')", "        if cmd[0] == 'util/hy4_gate_entry.py':\n            job_env['EXL3_NATIVE_PLAN'] = '1'\n        (out/(name+'-environment.json')).write_text(json.dumps({k:v for k,v in job_env.items() if k.startswith(('EXL3_', 'EXLLAMAV3_', 'CUDA_', 'TRITON_', 'OMP_', 'KMP_', 'PYTHON', 'TORCH_'))}, indent=2))\n        tune = out/(name+'-tune.bin')"),
-    ("    unknown = set(a.only) - jobs.keys()", "    jobs['v172-contracts'] = (['-m', 'pytest', 'tests/test_v172_compatibility.py', 'tests/generator/test_prefill_scheduling.py', 'tests/generator/test_failure_containment.py', 'tests/cache/test_disk_cache.py::test_unreadable_checkpoint_falls_back_to_a_lower_one', 'tests/test_native_upstream_residual.py', 'tests/test_native_hy4_tp_contracts.py', 'tests/tp/test_tp_export_mla.py', 'tests/modules/moe/test_grouped_dispatch_once.py', 'tests/kernels/hyperconnections/test_attn_res.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-contracts.xml')], '2,1,0')\n    jobs['v172-cpu-fixtures'] = (['-m', 'pytest', 'tests/cache/test_disk_cache.py::test_unreadable_checkpoint_falls_back_to_a_lower_one', 'tests/generator/test_prefill_scheduling.py', 'tests/generator/test_failure_containment.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-cpu-fixtures.xml')], '2,1,0')\n    unknown = set(a.only) - jobs.keys()"),
+    ("        tune = out/(name+'-tune.bin')", "        if a.resume_progress:\n            job_env['EXL3_TEST_RESUME'] = str(a.resume_progress.resolve())\n        if cmd[0] == 'util/hy4_gate_entry.py':\n            job_env['EXL3_NATIVE_PLAN'] = '1'\n        (out/(name+'-environment.json')).write_text(json.dumps({k:v for k,v in job_env.items() if k.startswith(('EXL3_', 'EXLLAMAV3_', 'CUDA_', 'TRITON_', 'OMP_', 'KMP_', 'PYTHON', 'TORCH_'))}, indent=2))\n        tune = out/(name+'-tune.bin')"),
+    ("    unknown = set(a.only) - jobs.keys()", "    jobs['v172-contracts'] = (['-m', 'pytest', 'tests/test_v172_compatibility.py', 'tests/generator/test_prefill_scheduling.py', 'tests/generator/test_failure_containment.py', 'tests/cache/test_disk_cache.py::test_unreadable_checkpoint_falls_back_to_a_lower_one', 'tests/modules/draft/test_dflash2.py::test_tp_target_is_supported_during_attach', 'tests/test_native_upstream_residual.py', 'tests/test_native_hy4_tp_contracts.py', 'tests/tp/test_tp_export_mla.py', 'tests/modules/moe/test_grouped_dispatch_once.py', 'tests/kernels/hyperconnections/test_attn_res.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-contracts.xml')], '2,1,0')\n    jobs['v172-cpu-fixtures'] = (['-m', 'pytest', 'tests/cache/test_disk_cache.py::test_unreadable_checkpoint_falls_back_to_a_lower_one', 'tests/modules/draft/test_dflash2.py::test_tp_target_is_supported_during_attach', 'tests/generator/test_prefill_scheduling.py', 'tests/generator/test_failure_containment.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-cpu-fixtures.xml')], '2,1,0')\n    unknown = set(a.only) - jobs.keys()"),
 ])
+generate('util/validate_v172_runtime.py', 'util/validate_v172_runtime.py', [
+    ("    unknown = set(a.only) - jobs.keys()",
+     "    jobs['v172-fixture-final'] = (['-m', 'pytest',\n"
+     "        'tests/moe_cpu/test_tier_dispatch.py',\n"
+     "        'tests/test_native_deepseek_guard.py::TestDeepseek::test_registered_dispatch_keeps_exports_and_propagates_stage_errors',\n"
+     "        'tests/test_native_devstral_guard.py::TestDevstral::test_export_before_scale_and_residual_param',\n"
+     "        'tests/test_native_gemma_guard.py::TestGemma::test_export_before_scale_and_residual_param',\n"
+     "        'tests/test_native_laguna_guard.py::TestLaguna::test_export_before_scale_and_residual_param',\n"
+     "        'tests/test_v170_compatibility.py::test_generated_page_completes_another_jobs_pending_prefill',\n"
+     "        '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-fixture-final.xml')], '2,1,0')\n"
+     "    unknown = set(a.only) - jobs.keys()"),
+])
+
 generate('util/run_v170_campaign.py', 'util/run_v172_campaign.py', [
     ("    env = dict(os.environ, CUDA_VISIBLE_DEVICES='2,1,0', EXL3_NGRAM_STREAM='1',", "    env = {k:v for k,v in os.environ.items() if not k.startswith(('EXL3_', 'EXLLAMAV3_'))}\n    env.update(CUDA_VISIBLE_DEVICES='2,1,0', EXL3_NGRAM_STREAM='1', EXL3_WDDM_MEMORY='1', EXL3_NATIVE_PLAN='1', EXL3_TP_REDUCE_THREADS='1',"),
     ("environment=job.get('env', {}),", "environment={k:v for k,v in job_env.items() if k.startswith(('EXL3_', 'EXLLAMAV3_', 'CUDA_', 'TRITON_', 'OMP_', 'KMP_', 'PYTHON', 'TORCH_'))},"),

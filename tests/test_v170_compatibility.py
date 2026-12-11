@@ -114,6 +114,7 @@ def test_generated_page_completes_another_jobs_pending_prefill(with_draft):
                  can_revert=True, prev_hash=b'wrong',
                  add_ref=lambda serial: events.append(('reference',serial)))
     seq = NS(allocated_pages=[completed], sequence_ids=NS(torch_slice=lambda a,b: ids),
+             salt_hash=None,
              build_block_index_tensor=lambda: events.append('indices'))
     def cache(name):
         result = NS()

@@ -77,6 +77,7 @@ def test_input_embedding_scale_is_applied():
 @pytest.mark.nogpu
 def test_tp_target_is_supported_during_attach():
     model = object.__new__(DFlash2Model)
+    model.draft_verifier_params = {}
     model.config = SimpleNamespace(vocab_size = 32, hidden_size = 8,
                                    mask_token_id = 0, target_layer_ids = [0])
     model.input_layer = SimpleNamespace()

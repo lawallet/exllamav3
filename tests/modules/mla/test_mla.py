@@ -78,16 +78,19 @@ def build_exl3_nope(directory, device, H = 16, hidden = 1024, kv_lora = 512, nop
 
 @pytest.mark.parametrize("nope", [128, 256])
 def test_mla_nope_decode_matches_prefill(tmp_path, device, nope, monkeypatch):
+    import exllamav3.modules.quant.exl3 as qexl3
+    # Keep upstream's FP16 reference separate from the INT8 output-policy test.
+    monkeypatch.setattr(qexl3, "int8_prefill_mode", 0)
+    _check_mla_nope_decode_matches_prefill(tmp_path, device, nope)
+
+
+def _check_mla_nope_decode_matches_prefill(tmp_path, device, nope):
     """Kimi Linear: pe dims present but never rotated. The decode graph used to require a rope instance whenever
     qk_rope_head_dim > 0 (and its C++ ran the rope stage unconditionally, which raises on a rope-less module), so
     this configuration silently fell back to the dispatch path. Now the graph must run, agree with the dispatch
     decode path at fp16 noise, and both must agree with the prefill path. NoPE 256 is the GLM-5.3 head width,
     whose AOT absorb kernel miscompiled on gfx1100 without the JIT's pointer specialization."""
     import exllamav3.modules.attention_fn.bc_mla as bcm
-    import exllamav3.modules.quant.exl3 as qexl3
-    # The 600-row prefill would take the int8 prefill GEMM where it is on by default (gfx11 / gfx12, sm80+), whose
-    # activation quantization alone is ~2e-2 here: compare the decode paths against the fp16 GEMM instead
-    monkeypatch.setattr(qexl3, "int8_prefill_mode", 0)
     module = build_exl3_nope(tmp_path, device, nope = nope, seed = 13)
     bsz, S = 2, 300
     # Random trellis weights decode to O(1) entries, so a small input keeps the scores O(1)
@@ -132,7 +135,7 @@ def test_mla_int8_prefill_keeps_attention_inputs_precise(tmp_path, device, monke
         return original(layer, x, out_dtype, allow_int8 = allow_int8)
     monkeypatch.setattr(exl3.LinearEXL3, "reconstruct_hgemm", record)
     torch.manual_seed(seed)
-    test_mla_nope_decode_matches_prefill(tmp_path, device, nope)
+    _check_mla_nope_decode_matches_prefill(tmp_path, device, nope)
     assert calls == {"q_proj": False, "kv_a_proj_with_mqa": False, "o_proj": True}
 
 

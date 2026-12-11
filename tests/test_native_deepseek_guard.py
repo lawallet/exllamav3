@@ -138,6 +138,7 @@ class TestDeepseek(unittest.TestCase):
     def test_registered_dispatch_keeps_exports_and_propagates_stage_errors(self):
         from exllamav3.modules import transformer, TransformerBlock
         b=TransformerBlock.__new__(TransformerBlock)
+        b.attn_hc = b.mlp_hc = None
         b.layer_idx,b.out_dtype=40,None
         b.attn=NS(forward=lambda x,p:x)
         b.mlp=NS(forward=lambda x,p:x)
