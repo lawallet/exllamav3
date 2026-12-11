@@ -27,6 +27,9 @@ generate('util/validate_v170_runtime.py', 'util/validate_v172_runtime.py', [
     ("    unknown = set(a.only) - jobs.keys()", "    jobs['v172-contracts'] = (['-m', 'pytest', 'tests/test_v172_compatibility.py', 'tests/generator/test_prefill_scheduling.py', 'tests/generator/test_failure_containment.py', 'tests/cache/test_disk_cache.py::test_unreadable_checkpoint_falls_back_to_a_lower_one', 'tests/modules/draft/test_dflash2.py::test_tp_target_is_supported_during_attach', 'tests/test_native_upstream_residual.py', 'tests/test_native_hy4_tp_contracts.py', 'tests/tp/test_tp_export_mla.py', 'tests/modules/moe/test_grouped_dispatch_once.py', 'tests/kernels/hyperconnections/test_attn_res.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-contracts.xml')], '2,1,0')\n    jobs['v172-cpu-fixtures'] = (['-m', 'pytest', 'tests/cache/test_disk_cache.py::test_unreadable_checkpoint_falls_back_to_a_lower_one', 'tests/modules/draft/test_dflash2.py::test_tp_target_is_supported_during_attach', 'tests/generator/test_prefill_scheduling.py', 'tests/generator/test_failure_containment.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-cpu-fixtures.xml')], '2,1,0')\n    unknown = set(a.only) - jobs.keys()"),
 ])
 generate('util/validate_v172_runtime.py', 'util/validate_v172_runtime.py', [
+    ("    parser.add_argument('--glm-single-reason',",
+     "    parser.add_argument('--record-worker-env', action='store_true', help='Record parent/TP reducer environment outside timed regions')\n"
+     "    parser.add_argument('--glm-single-reason',"),
     ("    validator.write_text(source,encoding='utf-8')",
      "    # Exercise the production serial warmup, including its explicit timeout.\n"
      "    begin = source.index('        # A cold rank can spend minutes compiling')\n"
@@ -40,6 +43,21 @@ generate('util/validate_v172_runtime.py', 'util/validate_v172_runtime.py', [
      "    ) + source[end:]\n"
      "    if a.version.startswith('1.7.0'):\n"
      "        source = source.replace('model.tp_drain_acks(timeout=WARMUP_TIMEOUT)', 'model.tp_drain_acks()')\n"
+     "    if a.record_worker_env:\n"
+     "        helper = (\n"
+     "            'def validation_worker_environment(context):\\n'\n"
+     "            '    import os, torch\\n'\n"
+     "            '    return dict(device=context.get(\"device\"), rank=context.get(\"rank\"), pid=os.getpid(),\\n'\n"
+     "            '        torch_threads=torch.get_num_threads(), environment={k:v for k,v in os.environ.items()\\n'\n"
+     "            '        if k.startswith((\"EXL3_\", \"EXLLAMAV3_\", \"CUDA_VISIBLE\", \"TRITON_CACHE\", \"OMP_\", \"KMP_\"))})\\n\\n\\n')\n"
+     "        assert source.count('def main():') == 1\n"
+     "        source = source.replace('def main():', helper + 'def main():')\n"
+     "        anchor = \"        memory_event('loaded and warmed')\"\n"
+     "        assert source.count(anchor) == 1\n"
+     "        source = source.replace(anchor, anchor + \\\n"
+     "            '\\n        if model.loaded_tp:\\n'\n"
+     "            '            save(\"worker-environment.json\", model.tp_worker_dispatch_wait_multi(\\n'\n"
+     "            '                model.active_devices + [-1], validation_worker_environment, ()))\\n')\n"
      "    validator.write_text(source,encoding='utf-8')"),
     ("    unknown = set(a.only) - jobs.keys()",
      "    jobs['v172-fixture-final'] = (['-m', 'pytest',\n"

@@ -27,6 +27,7 @@ def main():
     parser.add_argument('--resume-progress', type=Path, help='Resume failed/unrun suite cases after an interrupted process')
     parser.add_argument('--test-cache-from', type=Path,
         help='clone a previous correctness run cache; never allowed for model performance gates')
+    parser.add_argument('--record-worker-env', action='store_true', help='Record parent/TP reducer environment outside timed regions')
     parser.add_argument('--glm-single-reason',
         help='specific shared-IR check or regression requiring GLM on one GPU; never a performance target')
     a = parser.parse_args()
@@ -165,6 +166,21 @@ def main():
     ) + source[end:]
     if a.version.startswith('1.7.0'):
         source = source.replace('model.tp_drain_acks(timeout=WARMUP_TIMEOUT)', 'model.tp_drain_acks()')
+    if a.record_worker_env:
+        helper = (
+            'def validation_worker_environment(context):\n'
+            '    import os, torch\n'
+            '    return dict(device=context.get("device"), rank=context.get("rank"), pid=os.getpid(),\n'
+            '        torch_threads=torch.get_num_threads(), environment={k:v for k,v in os.environ.items()\n'
+            '        if k.startswith(("EXL3_", "EXLLAMAV3_", "CUDA_VISIBLE", "TRITON_CACHE", "OMP_", "KMP_"))})\n\n\n')
+        assert source.count('def main():') == 1
+        source = source.replace('def main():', helper + 'def main():')
+        anchor = "        memory_event('loaded and warmed')"
+        assert source.count(anchor) == 1
+        source = source.replace(anchor, anchor + \
+            '\n        if model.loaded_tp:\n'
+            '            save("worker-environment.json", model.tp_worker_dispatch_wait_multi(\n'
+            '                model.active_devices + [-1], validation_worker_environment, ()))\n')
     validator.write_text(source,encoding='utf-8')
     sites = stage/'util/check_deepseek_v41_sites.py'
     source = sites.read_text(encoding='utf-8')
