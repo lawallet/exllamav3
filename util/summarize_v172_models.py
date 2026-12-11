@@ -85,6 +85,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--gates', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--extension-sha256', help='Include only gates for this compiled payload')
     args = parser.parse_args()
     models = []
     for directory in sorted(args.gates.iterdir()):
@@ -93,8 +94,10 @@ def main():
         for passed in sorted(directory.glob('*/passed.json')):
             path = passed.parent
             if (path/'inputs.json').exists() and 'architecture' in read(path/'inputs.json'):
+                if args.extension_sha256 and read(path/'inputs.json')['extension_sha256'] != args.extension_sha256:
+                    continue
                 models.append(model_result(path))
-    args.output.write_text(json.dumps(dict(models=models), indent=2), encoding='utf-8')
+    args.output.write_text(json.dumps(dict(extension_sha256=args.extension_sha256, models=models), indent=2), encoding='utf-8')
     print('Summarized', len(models), 'completed model gates')
 
 
