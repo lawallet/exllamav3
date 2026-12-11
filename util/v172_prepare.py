@@ -71,8 +71,12 @@ generate('util/package_v170.py', 'util/package_v172.py', [
     ("version.startswith('1.7.0+')", "version.startswith('1.7.2+')"),
 ])
 generate('util/validate_hy4_http.py', 'util/validate_v172_http.py', [
+    ("VERSION='1.6.8+nativeplan.v2.tp.moe1.ds41.1.omp1.pipe1.attn1.wddm1.hy4.1'",
+     "VERSION='1.7.2+nativeplan.v2.tp.moe1.ds41.1.omp1.pipe1.attn1.wddm1.hy4.2'"),
     ("env=dict(os.environ,CUDA_VISIBLE_DEVICES='2,1,0',EXL3_NGRAM_STREAM='1',EXL3_NATIVE_PLAN='1',",
-     "env=dict(os.environ,CUDA_VISIBLE_DEVICES='2,1,0',EXL3_NGRAM_STREAM='1',EXL3_NATIVE_PLAN='1',EXL3_WDDM_MEMORY='1',EXL3_TP_REDUCE_THREADS='1',"),
+     "env={k:v for k,v in os.environ.items() if not k.startswith(('EXL3_', 'EXLLAMAV3_'))}\n    env.update(CUDA_VISIBLE_DEVICES='2,1,0',EXL3_NGRAM_STREAM='1',EXL3_NATIVE_PLAN='1',EXL3_WDDM_MEMORY='1',EXL3_TP_REDUCE_THREADS='1',"),
+    ("PYTHONPATH='',PYTHONDONTWRITEBYTECODE='1')",
+     "PYTHONPATH='',PYTHONDONTWRITEBYTECODE='1',\n             EXLLAMAV3_TUNE_CACHE=str(out/'tuning.bin'),TRITON_CACHE_DIR=str(out/'triton'))"),
     ("report=dict(command=command,config_hashes_before=before)",
      "report=dict(command=command,config_hashes_before=before,environment={k:v for k,v in env.items() if k.startswith(('EXL3_','EXLLAMAV3_','CUDA_','TRITON_','OMP_','KMP_','PYTHON','TORCH_'))})"),
 ])

@@ -136,6 +136,10 @@ GLM TP2 passes both load cycles at B1-4: exact prefill/decode logits, rank trace
 
 GLM TP3 passes the same B1-4 generation and reload coverage with native execution active. Its exact local-stage checks and existing stock-repeat envelope pass. End-to-end logits, prefill and recurrent-state hashes are not bit-exact, consistent with the previously documented mixed-GPU TP3 qualification. Neither the envelope nor any tolerance was changed.
 
+Qwen single-GPU and TP2 gates pass B1-4 prefill/decode and generation checks. TP2 prefill, decode, rank traces and recurrent state are exact. Native MTP is active at B1; the established TP speculative fallback at B2-4 remains explicit and is not counted as native coverage. The single-GPU generator exercises native execution at B1-4.
+
+The Qwen TP2 gate's three short MTP timing pairs have exact within-release completion and acceptance. Each 128-token sample accepts/rejects 85/87 drafts, versus 90/62 in the latest v1.7.0 five-sample control: 43 versus 38 fixed-four verification rounds. Native median throughput is 63.99 versus 75.75 tok/s; approximate round cost is 46.52 versus 44.47 ms (+4.62%). Stock medians are 61.59 versus 73.35 tok/s. Checkpoint metadata, actual allocation, execution layout and device visibility match exactly. The historical reducer environment is not fully recorded, whereas this campaign explicitly sets one reducer thread. More verification work explains most of the token-rate decrease; these short, differently qualified samples do not establish a substantial execution regression. No additional benchmark was launched on this evidence. `qwen-tp2-incidental-comparison.json` retains both historical controls, all source hashes and the qualifications. The separate 65K verification remains pending.
+
 ## Remaining issues
 
 The regression suite is complete. Model gates, wheel installation and TabbyAPI validation remain in progress. Final status will be PASS, PARTIAL or FAIL according to observed results. The final report will enumerate uncompleted cases and precise causes, and will not infer success from loading or historical evidence.

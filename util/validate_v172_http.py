@@ -15,7 +15,7 @@ import yaml
 ROOT=Path(__file__).resolve().parents[1]
 TABBY=Path('D:/tabbyAPI')
 MODEL='turboderp_Hy4-flash-exl3_sc_4.00bpw'
-VERSION='1.6.8+nativeplan.v2.tp.moe1.ds41.1.omp1.pipe1.attn1.wddm1.hy4.1'
+VERSION='1.7.2+nativeplan.v2.tp.moe1.ds41.1.omp1.pipe1.attn1.wddm1.hy4.2'
 PROMPTS=[
     'Implement a bounded LRU cache in Python with get and put methods. Explain eviction and provide tests.',
     'Write a story about a cartographer discovering a city that appears only at low tide. Develop the setting and characters.',
@@ -145,8 +145,10 @@ def main():
     if a.tp_ranks:shutil.copy2(ROOT/'util/serve_hy4_tp.py',stage/'util/serve_hy4_tp.py')
     configs=[TABBY/'config.yml',TABBY/'api_tokens.yml']
     before={p.name:sha(p) for p in configs if p.exists()}
-    env=dict(os.environ,CUDA_VISIBLE_DEVICES='2,1,0',EXL3_NGRAM_STREAM='1',EXL3_NATIVE_PLAN='1',EXL3_WDDM_MEMORY='1',EXL3_TP_REDUCE_THREADS='1',
-             PYTHONPATH='',PYTHONDONTWRITEBYTECODE='1')
+    env={k:v for k,v in os.environ.items() if not k.startswith(('EXL3_', 'EXLLAMAV3_'))}
+    env.update(CUDA_VISIBLE_DEVICES='2,1,0',EXL3_NGRAM_STREAM='1',EXL3_NATIVE_PLAN='1',EXL3_WDDM_MEMORY='1',EXL3_TP_REDUCE_THREADS='1',
+             PYTHONPATH='',PYTHONDONTWRITEBYTECODE='1',
+             EXLLAMAV3_TUNE_CACHE=str(out/'tuning.bin'),TRITON_CACHE_DIR=str(out/'triton'))
     for feature in ('GRAPHS','COMPILED_GUARDS','REGIONS','WIDE_REGIONS','AUX','INDEX_UPDATE',
                     'DFLY','TILE_MERGE','POOL_EXPAND'):
         env['EXL3_NATIVE_HY4_'+feature]='1'

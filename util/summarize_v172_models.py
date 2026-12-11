@@ -26,12 +26,14 @@ def model_result(path):
     if correctness.exists():
         cases = read(correctness)
         result['correctness'] = [
-            {key:value for key,value in case.items() if key not in ('reference','native')}
+            {key:value for key,value in case.items() if key not in ('reference','native','single')}
             for case in cases]
         result['sources'].append(reference(correctness))
         counters = Counter()
         for case in cases:
-            for rank in case['native'].get('evidence', []):
+            native = case.get('native', case.get('single', {}))
+            counters.update(native.get('single_counts') or {})
+            for rank in native.get('evidence', []):
                 counters['rank_observations'] += 1
                 counters['shadow_checks'] += rank.get('shadow_checks', 0)
                 for block in rank.get('blocks', []):
@@ -69,6 +71,12 @@ def model_result(path):
                     median=median(row['tokens_per_second'] for row in subset),
                     steps=sorted({row['steps'] for row in subset}))
         result['sources'].append(reference(timings))
+    generator_timings = path/'generator-timings.json'
+    if generator_timings.exists():
+        result['incidental_mtp'] = [
+            {key:value for key,value in row.items() if key not in ('completion','evidence')}
+            for row in read(generator_timings)]
+        result['sources'].append(reference(generator_timings))
     result['sources'] += [reference(path/name) for name in ('inputs.json','passed.json')]
     return result
 
