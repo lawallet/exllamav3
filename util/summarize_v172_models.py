@@ -87,7 +87,7 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--extension-sha256', help='Include only gates for this compiled payload')
     args = parser.parse_args()
-    models = []
+    models, diagnostics = [], []
     for directory in sorted(args.gates.iterdir()):
         if not directory.is_dir():
             continue
@@ -96,9 +96,19 @@ def main():
             if (path/'inputs.json').exists() and 'architecture' in read(path/'inputs.json'):
                 if args.extension_sha256 and read(path/'inputs.json')['extension_sha256'] != args.extension_sha256:
                     continue
-                models.append(model_result(path))
-    args.output.write_text(json.dumps(dict(extension_sha256=args.extension_sha256, models=models), indent=2), encoding='utf-8')
-    print('Summarized', len(models), 'completed model gates')
+                record = model_result(path)
+                # Diagnostic directories are explicit in the recorded campaign;
+                # never count a feature-disabled control as a release gate.
+                diagnostic_input = directory/'inputs.json'
+                diagnostic = 'diagnostic' in directory.name
+                if diagnostic_input.exists():
+                    diagnostic |= 'diagnostic' in read(diagnostic_input).get('purpose', '').lower()
+                    record['sources'].append(reference(diagnostic_input))
+                record['diagnostic'] = diagnostic
+                (diagnostics if diagnostic else models).append(record)
+    args.output.write_text(json.dumps(dict(extension_sha256=args.extension_sha256,
+        models=models, diagnostics=diagnostics), indent=2), encoding='utf-8')
+    print('Summarized', len(models), 'completed model gates and', len(diagnostics), 'diagnostics')
 
 
 if __name__ == '__main__':

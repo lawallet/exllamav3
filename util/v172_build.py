@@ -24,6 +24,10 @@ if __name__ == '__main__':
     assert os.environ['CUDA_VISIBLE_DEVICES'] == '2,1,0'
     before = hashes()
     proof = dict(source_hashes=before, command=sys.argv, started=time.time(),
+                 environment={k:v for k,v in os.environ.items()
+                     if k.startswith(('EXL3_', 'EXLLAMAV3_', 'CUDA_', 'TRITON_',
+                                      'OMP_', 'KMP_', 'PYTHON', 'TORCH_', 'EXLLAMA_'))
+                     or k in ('CC', 'CXX', 'CL', 'MAX_JOBS', 'DISTUTILS_USE_SDK', 'VCINSTALLDIR')},
                  head=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
                  version=runpy.run_path(str(ROOT/'exllamav3/version.py'))['__version__'])
     OUT.mkdir(parents=True, exist_ok=True)

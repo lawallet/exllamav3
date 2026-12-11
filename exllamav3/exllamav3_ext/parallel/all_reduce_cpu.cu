@@ -980,7 +980,7 @@ void pg_all_reduce_direct
 // rows=2 -> 16 warps/row, rows=4 -> 8 warps/row, rows=5..8 -> 4 warps/row, etc.) so MTP verify
 // batches reduce and normalize all rows concurrently in one pass.
 
-template <int py_dtype, int NRANKS>
+template <int py_dtype, int NRANKS, bool CANONICAL_NORM>
 __global__ __launch_bounds__(NUM_THREADS)
 void pg_all_reduce_direct_resid_rmsnorm_kernel
 (
@@ -1134,18 +1134,62 @@ void pg_all_reduce_direct_resid_rmsnorm_kernel
                 #pragma unroll
                 for (int k = 0; k < 8; ++k)
                 {
-                    sq = fmaf(xv[k], xv[k], sq);
+                    if constexpr (!CANONICAL_NORM) sq = fmaf(xv[k], xv[k], sq);
                     if (keep_reg) cached_x[iter][k] = xv[k];
                 }
             }
         }
 
-        // Warp + deterministic cross-warp reduction for this row
+        float rsum = 0.0f;
+        if constexpr (CANONICAL_NORM)
+        {
+            // Devstral's native regions use norm.cu's float4 lane assignment
+            // and two XOR reductions. Replay that arithmetic inside this same
+            // collective launch, after the exact residual update above.
+            __shared__ float canonical_sums[32 * 32];
+            __syncthreads();
+            int columns = dim / 4;
+            int norm_warps = min(32, (columns + 31) / 32);
+            int norm_threads = norm_warps * 32;
+            if (row < rows)
+            {
+                const float4* rx4 = (const float4*)((const float*)residual_x + (size_t)row * dim);
+                for (int w = local_warp; w < norm_warps; w += warps_per_row)
+                {
+                    float sum = 0.0f;
+                    for (int c = w * 32 + lane_id; c < columns; c += norm_threads)
+                    {
+                        float4 v = rx4[c];
+                        sum = fmaf(v.x, v.x, sum);
+                        sum = fmaf(v.y, v.y, sum);
+                        sum = fmaf(v.z, v.z, sum);
+                        sum = fmaf(v.w, v.w, sum);
+                    }
+                    for (int off = 16; off > 0; off >>= 1)
+                        sum += __shfl_xor_sync(0xffffffffu, sum, off);
+                    if (lane_id == 0) canonical_sums[row_slot * 32 + w] = sum;
+                }
+            }
+            __syncthreads();
+            if (row < rows)
+            {
+                if (norm_warps == 1)
+                    rsum = canonical_sums[row_slot * 32];
+                else
+                {
+                    rsum = lane_id < norm_warps ? canonical_sums[row_slot * 32 + lane_id] : 0.0f;
+                    for (int off = 16; off > 0; off >>= 1)
+                        rsum += __shfl_xor_sync(0xffffffffu, rsum, off);
+                }
+            }
+        }
+        else
+        {
+        // Upstream warp + deterministic cross-warp reduction for this row
         #pragma unroll
         for (int off = 16; off > 0; off >>= 1)
             sq += __shfl_xor_sync(0xffffffffu, sq, off);
 
-        float rsum = 0.0f;
         if (warps_per_row > 1)
         {
             if (lane_id == 0) s_warp_sum[warp_id] = sq;
@@ -1160,6 +1204,7 @@ void pg_all_reduce_direct_resid_rmsnorm_kernel
         else
         {
             rsum = sq;
+        }
         }
 
         if (row < rows)
@@ -1256,7 +1301,7 @@ void pg_all_reduce_direct_resid_rmsnorm_kernel
             }
         }
 
-        if (warps_per_row > 1 && row_base + row_groups < rows)
+        if ((CANONICAL_NORM || warps_per_row > 1) && row_base + row_groups < rows)
             __syncthreads();
     }
 }
@@ -1278,7 +1323,8 @@ void pg_all_reduce_direct_resid_rmsnorm
     bool contributor,
     uintptr_t shbuf_dev,
     uint32_t stage,
-    at::Tensor& abort_flag
+    at::Tensor& abort_flag,
+    bool canonical_norm
 )
 {
     const at::cuda::OptionalCUDAGuard device_guard(this_device);
@@ -1293,6 +1339,7 @@ void pg_all_reduce_direct_resid_rmsnorm
     TORCH_CHECK(numel * 2 <= DIRECT_REDUCE_SLOT_BYTES, "pg_all_reduce_direct_resid_rmsnorm: payload exceeds slot size");
     TORCH_CHECK(world_size >= 2 && world_size <= 4, "pg_all_reduce_direct_resid_rmsnorm: unsupported world_size");
     TORCH_CHECK(residual_x.dtype() == at::kFloat || residual_x.dtype() == at::kHalf, "bad residual_x dtype");
+    TORCH_CHECK(!canonical_norm || residual_x.dtype() == at::kFloat, "canonical RMSNorm requires FP32 residual");
     TORCH_CHECK(y_norm.dtype() == at::kFloat || y_norm.dtype() == at::kHalf, "bad y_norm dtype");
 
     int res_fp16 = (residual_x.dtype() == at::kHalf) ? 1 : 0;
@@ -1315,17 +1362,23 @@ void pg_all_reduce_direct_resid_rmsnorm
     uint8_t* yn_ptr = (uint8_t*) y_norm.data_ptr();
     uint32_t* abort_flag_ptr = (uint32_t*) abort_flag.data_ptr();
 
-    #define LAUNCH_FUSED(DTYPE) \
+    #define LAUNCH_FUSED_IMPL(DTYPE, CANONICAL) \
         do { \
             if (world_size == 2) \
-                pg_all_reduce_direct_resid_rmsnorm_kernel<DTYPE, 2><<<1, NUM_THREADS, 0, stream>>> \
+                pg_all_reduce_direct_resid_rmsnorm_kernel<DTYPE, 2, CANONICAL><<<1, NUM_THREADS, 0, stream>>> \
                     (ctx_d, shbuf_ptr, py_ptr, rx_ptr, w_ptr, yn_ptr, rows, dim, eps, constant_bias, constant_scale, res_fp16, w_mode, out_fp32, rank, stage, contributor, abort_flag_ptr); \
             else if (world_size == 3) \
-                pg_all_reduce_direct_resid_rmsnorm_kernel<DTYPE, 3><<<1, NUM_THREADS, 0, stream>>> \
+                pg_all_reduce_direct_resid_rmsnorm_kernel<DTYPE, 3, CANONICAL><<<1, NUM_THREADS, 0, stream>>> \
                     (ctx_d, shbuf_ptr, py_ptr, rx_ptr, w_ptr, yn_ptr, rows, dim, eps, constant_bias, constant_scale, res_fp16, w_mode, out_fp32, rank, stage, contributor, abort_flag_ptr); \
             else \
-                pg_all_reduce_direct_resid_rmsnorm_kernel<DTYPE, 4><<<1, NUM_THREADS, 0, stream>>> \
+                pg_all_reduce_direct_resid_rmsnorm_kernel<DTYPE, 4, CANONICAL><<<1, NUM_THREADS, 0, stream>>> \
                     (ctx_d, shbuf_ptr, py_ptr, rx_ptr, w_ptr, yn_ptr, rows, dim, eps, constant_bias, constant_scale, res_fp16, w_mode, out_fp32, rank, stage, contributor, abort_flag_ptr); \
+        } while (0)
+
+    #define LAUNCH_FUSED(DTYPE) \
+        do { \
+            if (canonical_norm) LAUNCH_FUSED_IMPL(DTYPE, true); \
+            else LAUNCH_FUSED_IMPL(DTYPE, false); \
         } while (0)
 
     if (partial_y.dtype() == at::kFloat) LAUNCH_FUSED(PARCK_MODE_FLOAT);
@@ -1333,6 +1386,7 @@ void pg_all_reduce_direct_resid_rmsnorm
     else if (partial_y.dtype() == at::kBFloat16) LAUNCH_FUSED(PARCK_MODE_BF16);
     else TORCH_CHECK(false, "pg_all_reduce_direct_resid_rmsnorm: Unknown partial_y dtype");
     #undef LAUNCH_FUSED
+    #undef LAUNCH_FUSED_IMPL
 
     cuda_check(cudaPeekAtLastError());
 }

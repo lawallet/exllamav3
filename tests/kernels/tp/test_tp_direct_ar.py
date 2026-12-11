@@ -58,6 +58,7 @@ def _run_fused_case(ctx, cases):
             rms_norm_eps = c["eps"],
             constant_bias = c["bias"],
             constant_scale = c["scale"],
+            native_canonical_rmsnorm = c.get("canonical", False),
         )
 
         # Fused path
@@ -67,7 +68,7 @@ def _run_fused_case(ctx, cases):
 
         # Unfused reference path: direct all_reduce + ext.rms_norm_res_in (or fp32 torch ref for out_dtype=fp32)
         ctx.backend.all_reduce(partial_ref, c["contrib"][ctx.rank])
-        if c["out_dtype"] == torch.float:
+        if c["out_dtype"] == torch.float and not c.get("canonical", False):
             residual_ref.add_(partial_ref.to(residual_ref.dtype))
             rf = residual_ref.float()
             rmf = torch.rsqrt(rf.pow(2).mean(dim = -1, keepdim = True) + c["eps"]) * c["scale"]
@@ -148,3 +149,21 @@ def test_direct_ar_resid_rmsnorm_3gpu():
         assert torch.equal(r0_res.view(torch.uint8), r0_res_ref.view(torch.uint8)), f"{c['id']}: residual != unfused"
         max_err = (r0_y.float() - r0_y_ref.float()).abs().max().item()
         assert max_err <= 2e-3, f"{c['id']}: max_err={max_err}"
+
+
+@pytest.mark.multi_gpu(2)
+def test_devstral_canonical_fused_norm_exact():
+    # Cover each native batch, irregular warp partitions, and row-group reuse.
+    cases = [dict(id=f"canonical_{rows}_{dim}", rows=rows, dim=dim,
+                  py_dtype=torch.float, res_dtype=torch.float, w_dtype=torch.half,
+                  out_dtype=torch.half, eps=1e-5, bias=0., scale=1.,
+                  contrib=[True, True], canonical=True)
+             for rows, dim in [(1, 12288), (2, 12288), (3, 12288), (4, 12288),
+                               (6, 5120), (12, 5120), (33, 1024), (3, 5120), (5, 64)]]
+    out = run_ranks(_run_fused_case, [0, 1], cases)
+    for idx, case in enumerate(cases):
+        for rank in (0, 1):
+            residual, norm, expected_residual, expected_norm = out[rank][idx]
+            assert torch.equal(residual, expected_residual), case['id']
+            assert torch.equal(norm, expected_norm), case['id']
+            assert torch.equal(norm, out[0][idx][1]), case['id']

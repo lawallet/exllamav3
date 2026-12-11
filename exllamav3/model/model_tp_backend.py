@@ -634,6 +634,8 @@ class TPBackendNative(TPBackend):
             self.dev_d,
             stage,
             self.abort_flag,
+            bool(getattr(norm, "native_canonical_rmsnorm", False)
+                 and residual_x.dtype == torch.float32),
         )
         return y_norm
 

@@ -66,7 +66,8 @@ void pg_all_reduce_direct_resid_rmsnorm
     bool contributor,
     uintptr_t shbuf_dev,
     uint32_t stage,
-    at::Tensor& abort_flag
+    at::Tensor& abort_flag,
+    bool canonical_norm = false
 );
 
 void run_cpu_reduce_jobs

@@ -90,6 +90,16 @@ class TestRegistration(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unknown native TP'):
             native_tp.bind(NS(), 'new_architecture', {})
 
+    def test_devstral_stock_and_native_share_canonical_norm_policy(self):
+        for enabled in (False, True):
+            for kind in ('devstral', 'glm'):
+                norms = [native_tp.RMSNorm.__new__(native_tp.RMSNorm) for _ in range(2)]
+                block = NS(attn_norm=norms[0], mlp_norm=norms[1])
+                with patch.object(native_plan, 'enabled', enabled):
+                    native_tp.bind(block, kind, dict(device=0, rank=0, world_size=2, backend=object()))
+                self.assertEqual([getattr(n, 'native_canonical_rmsnorm', False) for n in norms],
+                                 [kind == 'devstral'] * 2)
+
     def test_carried_pre_not_exported(self):
         from exllamav3.modules.native_deepseek import get_native_block
         owner = Owner()
@@ -185,7 +195,7 @@ class TestBoundaries(unittest.TestCase):
         self.assertEqual(b._native_tp_stats['builds'], 0)
 
     def test_backend_mismatch_is_visible_and_warmup_is_excluded(self):
-        b = NS()
+        b = NS(attn_norm=None, mlp_norm=None)
         native_tp.bind(b, 'devstral', dict(device=5, rank=0, world_size=2, backend=object()))
         with patch.object(native_plan, 'enabled', True):
             self.assertIsNone(native_tp.get_native_block(b, None, {'tp_warmup': True}))
@@ -199,7 +209,8 @@ class TestBoundaries(unittest.TestCase):
             self.assertEqual(b._native_tp_stats['fallbacks']['missing or changed upstream TP backend'], 2)
 
     def test_shape_and_old_extension_fallback_before_plan_mutation(self):
-        b = NS(attn=NS(tp_reduce=True), mlp=NS(tp_reduce=True), attn_resid_scalar=None, mlp_resid_scalar=None)
+        b = NS(attn=NS(tp_reduce=True), mlp=NS(tp_reduce=True), attn_resid_scalar=None,
+               mlp_resid_scalar=None, attn_norm=None, mlp_norm=None)
         backend = object()
         native_tp.bind(b, 'devstral', dict(device=5, rank=0, world_size=2, backend=backend))
         x = NS(device=torch.device('cuda:5'), dtype=torch.float32, ndim=3,
@@ -239,7 +250,8 @@ class TestBoundaries(unittest.TestCase):
 
     def test_block_norm_exports_fallback_but_final_mtp_norm_does_not(self):
         b = NS(attn=NS(tp_reduce=True), mlp=NS(tp_reduce=True),
-               attn_norm=NS(key='block.norm'), attn_resid_scalar=None, mlp_resid_scalar=None)
+               attn_norm=NS(key='block.norm'), mlp_norm=None,
+               attn_resid_scalar=None, mlp_resid_scalar=None)
         backend = object()
         native_tp.bind(b, 'devstral', dict(device=5, rank=0, world_size=2, backend=backend))
         x = NS(device=torch.device('cuda:5'), dtype=torch.float32, ndim=3,

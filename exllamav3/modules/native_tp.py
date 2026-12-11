@@ -74,6 +74,12 @@ def bind(block, kind, context):
     block._native_tp_notices = context.setdefault('native_plan_notices', set())
     block._native_plan_get = get_native_block
     clear(block)
+    if kind == 'devstral':
+        # Stock and compiled regions share the canonical RMSNorm arithmetic.
+        # Upstream's fused collective otherwise uses a different reduction tree.
+        for norm in (block.attn_norm, block.mlp_norm):
+            if isinstance(norm, RMSNorm):
+                norm.native_canonical_rmsnorm = True
     if kind == 'hy4':
         from .native_hy4_tp import bind as bind_hy4
         bind_hy4(block, context)

@@ -199,7 +199,12 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
     m.def("pg_all_reduce", &pg_all_reduce, "pg_all_reduce");
     m.def("pg_all_reduce_cpu", &pg_all_reduce_cpu, "pg_all_reduce_cpu");
     m.def("pg_all_reduce_direct", &pg_all_reduce_direct, "pg_all_reduce_direct");
-    m.def("pg_all_reduce_direct_resid_rmsnorm", &pg_all_reduce_direct_resid_rmsnorm, "pg_all_reduce_direct_resid_rmsnorm");
+    m.def("pg_all_reduce_direct_resid_rmsnorm", &pg_all_reduce_direct_resid_rmsnorm,
+          py::arg("ctx"), py::arg("ctx_dev"), py::arg("world_size"), py::arg("rank"),
+          py::arg("this_device"), py::arg("partial_y"), py::arg("residual_x"),
+          py::arg("norm_w"), py::arg("y_norm"), py::arg("eps"), py::arg("constant_bias"),
+          py::arg("constant_scale"), py::arg("contributor"), py::arg("shbuf_dev"),
+          py::arg("stage"), py::arg("abort_flag"), py::arg("canonical_norm") = false);
     m.def("run_cpu_reduce_jobs", &run_cpu_reduce_jobs, "run_cpu_reduce_jobs");
     m.def("end_cpu_reduce_jobs", &end_cpu_reduce_jobs, "end_cpu_reduce_jobs");
 

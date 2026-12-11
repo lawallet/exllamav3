@@ -92,9 +92,34 @@ class ShadowPlan:
         self.check(self.x, x, 'finish')
 
 
+def finish_pending_trace(context, params):
+    """Observe a predecessor only after its normal successor settles the residual.
+
+    This observer neither flushes state nor introduces a collective. Attention
+    entry follows the successor's input normalization in both execution paths.
+    """
+    pending = context.get('ir_pending_trace')
+    if pending is None:
+        return
+    assert 'resid_pending' not in params and 'resid_pending_ar' not in params, \
+        'trace reached attention before deferred residual was consumed'
+    key, tensor = pending
+    context['ir_trace'].append((key, list(tensor.shape), digest(tensor)))
+    context['ir_pending_trace'] = None
+
+
+def record_trace(context, key, result, params):
+    assert context.get('ir_pending_trace') is None, 'previous residual trace was not settled'
+    if 'resid_pending' in params:
+        context['ir_pending_trace'] = (key, result)
+    else:
+        context['ir_trace'].append((key, list(result.shape), digest(result)))
+
+
 def mode(context, enabled, trace=False, reset=True):
     from exllamav3.modules import native_plan, native_tp, TransformerBlock
     native_plan.enabled = enabled
+    assert context.get('ir_pending_trace') is None, 'undrained residual trace'
     context['ir_trace'] = []
     context['ir_trace_enabled'] = trace
     context['shadow_checks'] = 0
@@ -104,6 +129,13 @@ def mode(context, enabled, trace=False, reset=True):
         if reset and m._native_tp_kind is not None:
             native_tp.clear(m)
         if not hasattr(m, '_validation_forward'):
+            if m.attn is not None:
+                original_attn = m.attn.forward
+                def attention(x, params, original=original_attn, **kw):
+                    if context['ir_trace_enabled']:
+                        finish_pending_trace(context, params)
+                    return original(x, params, **kw)
+                m.attn.forward = attention
             if m._native_tp_kind is not None:
                 original_get = m._native_plan_get
                 def get(block, x, params, original=original_get):
@@ -116,13 +148,14 @@ def mode(context, enabled, trace=False, reset=True):
             def forward(x, params, m=m, **kw):
                 result = m._validation_forward(x, params, **kw)
                 if context['ir_trace_enabled']:
-                    context['ir_trace'].append((m.key, list(result.shape), digest(result)))
+                    record_trace(context, m.key, result, params)
                 return result
             m.forward = forward
 
 
 def report(context):
     from exllamav3.modules.native_tp import diagnostics
+    assert context.get('ir_pending_trace') is None, 'undrained residual trace'
     result = diagnostics(context)
     result['trace'] = context['ir_trace']
     result['shadow_checks'] = context.get('shadow_checks', 0)
