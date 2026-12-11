@@ -1,6 +1,6 @@
 # ExLlamaV3 v1.7.2 native IR integration
 
-Status: **IN PROGRESS**. Merge and wheel build are complete; regression/model verification and deployment remain in progress.
+Status: **IN PROGRESS**. Merge, wheel build and regression suite are complete; full-model verification and deployment remain in progress.
 
 ## Branch and upstream integration
 
@@ -130,7 +130,11 @@ An unconfigured upstream alias is not a claim that every related architecture's 
 
 GLM layer-split verification passes exact 256-token stock/native parity and the existing logits, residual, routing, final-hidden, transfer, recurrent-state and position checks, with 45 native blocks selected. It uses logical GPUs 0 and 2. Its incidental 32-token decode samples are 42.86 tok/s stock and 48.62 tok/s native; the preceding v1.7.0 layer-split gate reported 43.86 and 50.09. These brief samples do not show a substantial regression and are not comparable to TP/MTP headline figures.
 
-The first GLM TP2 attempt stopped during cold warmup because the old validator replaced production warmup and changed a module timeout constant. Upstream `847bf707` binds the normal timeout in a function default, so that monkeypatch no longer extended the replacement's calls. The validator now invokes the actual production serial warmup and its explicit 600-second timeout, preserving all model correctness gates and normal inference timeouts. The failed attempt remains under `gates/glm-two`; the retry is separately recorded under `gates/glm-two-r2`. This is a validation-harness correction, not a production timeout increase.
+The first GLM TP2 attempt stopped during cold warmup because the old validator replaced production warmup and changed a module timeout constant. Upstream `847bf707` binds the normal timeout in a function default, so that monkeypatch no longer extended the replacement's calls. The validator now invokes the actual production serial warmup and its explicit 600-second timeout, preserving all model correctness gates and normal inference timeouts. The failed attempt remains under `gates/glm-two`; the successful retry is separately recorded under `gates/glm-two-r2`. This is a validation-harness correction, not a production timeout increase.
+
+GLM TP2 passes both load cycles at B1-4: exact prefill/decode logits, rank traces, recurrent state, generation and acceptance, with native stage graphs active. Across the short generator checks, each mode generates 320 tokens with 224 accepted and 64 rejected drafts (77.78% acceptance). Individual batch/cycle totals are retained in `model-summary.json`; this aggregate is not a sustained-workload acceptance estimate. Incidental 128-token raw-decode medians are 31.49 tok/s stock and 51.33 native. The historical gate's reducer-thread environment was not fully recorded, so its 41.80/59.63 figures are not yet a matched performance comparison. The explicit-policy MTP gates remain pending.
+
+GLM TP3 passes the same B1-4 generation and reload coverage with native execution active. Its exact local-stage checks and existing stock-repeat envelope pass. End-to-end logits, prefill and recurrent-state hashes are not bit-exact, consistent with the previously documented mixed-GPU TP3 qualification. Neither the envelope nor any tolerance was changed.
 
 ## Remaining issues
 
