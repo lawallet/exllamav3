@@ -62,7 +62,19 @@ def main():
             '--case',case,'--spec',spec,'--output',BASE/'gates'/(case+'-mtp'),*extra],
             dict(EXL3_NATIVE_DSV41_PROJECTIONS='1'))
     save(BASE/'model-queue.json',jobs)
-    print('Prepared suite queue and',len(jobs),'model/oracle jobs.')
+    model_jobs = len(jobs)
+    jobs.clear()
+    add('install', 'install_v172.py', ['--proof', BASE/'wheel-candidate/proof.json',
+        '--output', BASE/'installation'])
+    for ranks in (None, 2, 3):
+        name = 'http-single' if ranks is None else 'http-tp'+str(ranks)
+        extra = [] if ranks is None else ['--tp-ranks', ranks]
+        add(name, 'validate_v172_http.py', ['--version', version, '--output', BASE/name,
+            '--synchronize-concurrent-start', *extra])
+    add('http-nemotron-mtp', 'validate_v172_nemotron_http.py', ['--version', version,
+        '--output', BASE/'http-nemotron-mtp'])
+    save(BASE/'http-queue.json', jobs)
+    print('Prepared suite queue,', model_jobs, 'model/oracle jobs, and installation/HTTP queue.')
 
 if __name__=='__main__':
     main()

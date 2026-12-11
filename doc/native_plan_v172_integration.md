@@ -1,6 +1,6 @@
 # ExLlamaV3 v1.7.2 native IR integration
 
-Status: **IN PROGRESS**. No build, model or deployment success is implied by this working report.
+Status: **IN PROGRESS**. Merge and wheel build are complete; regression/model verification and deployment remain in progress.
 
 ## Branch and upstream integration
 
@@ -10,10 +10,10 @@ Status: **IN PROGRESS**. No build, model or deployment success is implied by thi
 - Previous upstream: v1.7.0 plus Windows cuBLASLt link correction, `1a572759cac402190a9a2b4e0d2cd0bed08c0896`.
 - Target: v1.7.2, `896a4f1213ce48138cc5837a6417d41cf5d4bf33`; local tag matches `git ls-remote upstream refs/tags/v1.7.2`.
 - Cumulative change: 169 commits after the integrated upstream ancestor, across 209 files. This includes v1.7.1 and the subsequent v1.7.2 changes.
-- Merge commit and final HEAD: pending completion.
+- Merge commit: `3c7be9956ceb5122ee976bf441c1fda8dc138277`. Final verification HEAD: pending completion.
 - Evidence root: `native-results/v1.7.2-integration`.
 - `premerge/inputs.json` records all preexisting branch refs and untracked-file hashes, plus installed package/source/binary provenance. The installed baseline matches every development source file; extension SHA256 is `9da593e2d72143f32f1e485ffd027dfa99acc519cd91dfdd2d44d6bd17dfd776`.
-- No merge back or push is authorized or performed. Final preservation audit is pending.
+- No merge back or push is authorized or performed. The post-merge preservation audit confirms the original branch still points to its recorded HEAD and all 130 snapshot files are byte-identical (129 unrelated files plus the integration's snapshot helper). Final audit is pending.
 
 The merge uses `git merge --no-commit --no-ff v1.7.2`. Nine files have textual conflicts:
 
@@ -82,8 +82,18 @@ Available checkpoints: GLM 5.3 3.05bpw, Qwen3.8 4bpw, HY4 Flash 4bpw, DeepSeek V
 
 Established qualifications are preserved: mixed-GPU TP3 uses exact local-stage/rank checks plus the existing stock-repeat error envelope; Qwen batched MTP B2–4 has documented fallback; HY4 TP rejects attached DFly2; TabbyAPI's existing HY4 backend does not attach DFly2. Single-target HY4 DFly2 is verified through the engine harness. No known-good DeepSeek V4.1 model-level CPU-offload fixture was established in the latest integration; CPU kernels/host/dispatch tests remain applicable.
 
-Current results, acceptance, long-context gates, incidental timings, wheel provenance and actual TabbyAPI requests: pending.
+### Build and current verification checkpoint
+
+The existing MSVC/CUDA toolchain compiled all 219 units successfully in 925.403 seconds. The source package and compiled extension are isolated under `package/build/lib.win-amd64-cpython-313`; the build proof hashes every source and verifies no source changed during compilation. Compilation preceded the merge commit, so its recorded Git HEAD is the original parent; the source hashes identify the reconciled payload, not the parent tree.
+
+The wheel's source inventory and extension match that proof exactly. Extension SHA256: `bc40033e1c2494f92f4f7776ac26b71a46088f0e45fa1b9c7ba3b3c847734cce`. Initial wheel SHA256: `f345b9b6d76ae984251822cda0b7c0f863bdd58c13ea7399744411d9ef0dce44`. `wheel-candidate/proof.json` also records the preserved v1.7.0 rollback wheel. Installation has not yet occurred.
+
+The first focused run passed 162 tests and six subtests, with two failures in a grouped-MoE test stub that did not accept upstream's new `fhs_ext` keyword. The full suite is running after correcting that stub. Eight early failures expose manually constructed disk-cache and generator fixtures missing the new cache-salt/model-config interfaces. Those fixtures now provide the required fields; their targeted rerun passes all 21 tests, including all eight failures. No production behavior, assertion, tolerance or correctness gate was changed. Broad-suite and grouped-dispatch final results remain pending.
+
+Installed-wheel validation will reuse the HY4 single/TP2/TP3 HTTP procedure and the existing Nemotron MTP B1-4 HTTP audit. The latter pins its existing single-device workload to logical GPU 0 under the required three-device visibility; its staged visibility assertion and Windows bootstrap are adapted accordingly. Audit timings are not performance benchmarks. Persistent Tabby configuration and authentication files are hash-checked around each server run.
+
+Model results, acceptance, long-context gates, incidental timings and actual TabbyAPI requests: pending.
 
 ## Remaining issues
 
-Build, suite, model gates, wheel installation and TabbyAPI validation are not yet complete. Final status will be PASS, PARTIAL or FAIL according to observed results. The final report will enumerate uncompleted cases and precise causes, and will not infer success from loading or historical evidence.
+Suite, model gates, wheel installation and TabbyAPI validation are not yet complete. Final status will be PASS, PARTIAL or FAIL according to observed results. The final report will enumerate uncompleted cases and precise causes, and will not infer success from loading or historical evidence.

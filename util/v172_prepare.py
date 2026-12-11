@@ -17,7 +17,7 @@ generate('util/validate_v170_runtime.py', 'util/validate_v172_runtime.py', [
     ("env = dict(os.environ, CUDA_VISIBLE_DEVICES='2,1,0', EXL3_NGRAM_STREAM='1', EXL3_NATIVE_PLAN='0',",
      "env = {k:v for k,v in os.environ.items() if not k.startswith(('EXL3_', 'EXLLAMAV3_'))}\n    env.update(CUDA_VISIBLE_DEVICES='2,1,0', EXL3_WDDM_MEMORY='1', EXL3_TP_REDUCE_THREADS='1', EXL3_NGRAM_STREAM='1', EXL3_NATIVE_PLAN='0',"),
     ("        tune = out/(name+'-tune.bin')", "        if cmd[0] == 'util/hy4_gate_entry.py':\n            job_env['EXL3_NATIVE_PLAN'] = '1'\n        (out/(name+'-environment.json')).write_text(json.dumps({k:v for k,v in job_env.items() if k.startswith(('EXL3_', 'EXLLAMAV3_', 'CUDA_', 'TRITON_', 'OMP_', 'KMP_', 'PYTHON', 'TORCH_'))}, indent=2))\n        tune = out/(name+'-tune.bin')"),
-    ("    unknown = set(a.only) - jobs.keys()", "    jobs['v172-contracts'] = (['-m', 'pytest', 'tests/test_v172_compatibility.py', 'tests/cache/test_disk_cache.py::test_unreadable_checkpoint_falls_back_to_a_lower_one', 'tests/test_native_upstream_residual.py', 'tests/test_native_hy4_tp_contracts.py', 'tests/tp/test_tp_export_mla.py', 'tests/modules/moe/test_grouped_dispatch_once.py', 'tests/kernels/hyperconnections/test_attn_res.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-contracts.xml')], '2,1,0')\n    unknown = set(a.only) - jobs.keys()"),
+    ("    unknown = set(a.only) - jobs.keys()", "    jobs['v172-contracts'] = (['-m', 'pytest', 'tests/test_v172_compatibility.py', 'tests/generator/test_prefill_scheduling.py', 'tests/generator/test_failure_containment.py', 'tests/cache/test_disk_cache.py::test_unreadable_checkpoint_falls_back_to_a_lower_one', 'tests/test_native_upstream_residual.py', 'tests/test_native_hy4_tp_contracts.py', 'tests/tp/test_tp_export_mla.py', 'tests/modules/moe/test_grouped_dispatch_once.py', 'tests/kernels/hyperconnections/test_attn_res.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-contracts.xml')], '2,1,0')\n    jobs['v172-cpu-fixtures'] = (['-m', 'pytest', 'tests/cache/test_disk_cache.py::test_unreadable_checkpoint_falls_back_to_a_lower_one', 'tests/generator/test_prefill_scheduling.py', 'tests/generator/test_failure_containment.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-cpu-fixtures.xml')], '2,1,0')\n    unknown = set(a.only) - jobs.keys()"),
 ])
 generate('util/run_v170_campaign.py', 'util/run_v172_campaign.py', [
     ("    env = dict(os.environ, CUDA_VISIBLE_DEVICES='2,1,0', EXL3_NGRAM_STREAM='1',", "    env = {k:v for k,v in os.environ.items() if not k.startswith(('EXL3_', 'EXLLAMAV3_'))}\n    env.update(CUDA_VISIBLE_DEVICES='2,1,0', EXL3_NGRAM_STREAM='1', EXL3_WDDM_MEMORY='1', EXL3_NATIVE_PLAN='1', EXL3_TP_REDUCE_THREADS='1',"),
@@ -35,4 +35,30 @@ generate('util/validate_hy4_http.py', 'util/validate_v172_http.py', [
      "env=dict(os.environ,CUDA_VISIBLE_DEVICES='2,1,0',EXL3_NGRAM_STREAM='1',EXL3_NATIVE_PLAN='1',EXL3_WDDM_MEMORY='1',EXL3_TP_REDUCE_THREADS='1',"),
     ("report=dict(command=command,config_hashes_before=before)",
      "report=dict(command=command,config_hashes_before=before,environment={k:v for k,v in env.items() if k.startswith(('EXL3_','EXLLAMAV3_','CUDA_','TRITON_','OMP_','KMP_','PYTHON','TORCH_'))})"),
+])
+
+generate('util/validate_v166_http.py', 'util/validate_v172_nemotron_http.py', [
+    ("default='1.6.6+nativeplan.v2.tp.moe1'", "default='1.7.2+nativeplan.v2.tp.moe1.ds41.1.omp1.pipe1.attn1.wddm1.hy4.2'"),
+    ("('serve_nemotron_wheel_test.py', 'test_nemotron_tabby.py')",
+     "('serve_nemotron_wheel_test.py', 'test_nemotron_tabby.py', 'v166_test_progress.py')"),
+    ("    evidence = stage/'native-results/nemotron-wheel-test'",
+     "    server = stage/'util/serve_nemotron_wheel_test.py'\n"
+     "    source = server.read_text(encoding='utf-8')\n"
+     "    source = source.replace(\"assert os.environ['CUDA_VISIBLE_DEVICES']=='2' and torch.cuda.device_count()==1\",\n"
+     "        \"assert os.environ['CUDA_VISIBLE_DEVICES']=='2,1,0' and torch.cuda.device_count()==3\")\n"
+     "    source = source.replace('import torch\\n', 'sys.path.insert(0, str(ROOT / '+chr(34)+'util'+chr(34)+'))\\nfrom v166_test_progress import pytest_configure\\npytest_configure(None)\\nimport torch\\n', 1)\n"
+     "    server.write_text(source, encoding='utf-8')\n"
+     "    evidence = stage/'native-results/nemotron-wheel-test'"),
+    ("env = dict(os.environ, CUDA_VISIBLE_DEVICES='2', EXL3_NATIVE_MOE_ASSIGN='1',",
+     "env = {k:v for k,v in os.environ.items() if not k.startswith(('EXL3_', 'EXLLAMAV3_'))}\n"
+     "    env.update(CUDA_VISIBLE_DEVICES='2,1,0', EXL3_NATIVE_MOE_ASSIGN='1', EXL3_NATIVE_PLAN='1',\n"
+     "        EXL3_WDDM_MEMORY='1', EXL3_TP_REDUCE_THREADS='1', EXL3_NGRAM_STREAM='1',"),
+    ("report = dict(pid=process.pid, command=command, config_hashes_before=before)",
+     "report = dict(pid=process.pid, command=command, config_hashes_before=before,\n"
+     "                environment={k:v for k,v in env.items() if k.startswith(('EXL3_','EXLLAMAV3_','CUDA_','TRITON_','PYTHON','TORCH_','OMP_','KMP_'))})"),
+    ("                report['status_before'] = status",
+     "                assert status['generator']['drafts'] == 3 and status['ir']\n                report['status_before'] = status"),
+    ("same_input_oracles=len(shadow), observed_native_rows=sorted(dispatched), passed=True)",
+     "same_input_oracles=len(shadow), observed_native_rows=sorted(dispatched),\n"
+     "                    acceptance=[dict(name=r['name'], jobs=r['diagnostics']['jobs']) for r in rows], passed=True)"),
 ])
