@@ -242,6 +242,7 @@ def main():
         shutil.copy2(p, stage/'doc'/p.name)
     shutil.copy2(ROOT/'pyproject.toml', stage/'pyproject.toml')
     env = {k:v for k,v in os.environ.items() if not k.startswith(('EXL3_', 'EXLLAMAV3_'))}
+    env['EXLLAMAV3_TUNE_CACHE'] = os.environ.get('EXLLAMAV3_TUNE_CACHE', str(out/'tuning.bin'))
     env.update(CUDA_VISIBLE_DEVICES='2,1,0', EXL3_WDDM_MEMORY='1', EXL3_TP_REDUCE_THREADS='1', EXL3_NGRAM_STREAM='1', EXL3_NATIVE_PLAN='0',
                EXL3_NATIVE_QWEN_BLOCK='0', EXL3_NATIVE_GLM_BLOCK='0', EXL3_NATIVE_MOE_ASSIGN='0')
     env['PYTHONPATH'] = os.pathsep.join(map(str, [package, stage/'util', stage/'tests',
@@ -512,10 +513,11 @@ def main():
             job_env['EXL3_TEST_RESUME'] = str(a.resume_progress.resolve())
         if cmd[0] == 'util/hy4_gate_entry.py':
             job_env['EXL3_NATIVE_PLAN'] = '1'
-        (out/(name+'-environment.json')).write_text(json.dumps({k:v for k,v in job_env.items() if k.startswith(('EXL3_', 'EXLLAMAV3_', 'CUDA_', 'TRITON_', 'OMP_', 'KMP_', 'PYTHON', 'TORCH_'))}, indent=2))
         tune = out/(name+'-tune.bin')
         if a.isolated_tuning:
             job_env['EXLLAMAV3_TUNE_CACHE'] = str(tune)
+        (out/(name+'-environment.json')).write_text(json.dumps({k:v for k,v in job_env.items() if k.startswith(('EXL3_', 'EXLLAMAV3_', 'CUDA_', 'TRITON_', 'OMP_', 'KMP_', 'PYTHON', 'TORCH_'))}, indent=2))
+        tune = Path(job_env['EXLLAMAV3_TUNE_CACHE'])
         postcheck = None
         with (out/(name+'.log')).open('w', encoding='utf-8') as log:
             r = subprocess.run([sys.executable, *cmd], cwd=stage,
@@ -531,7 +533,7 @@ def main():
         runs.append(dict(name=name, args=cmd, devices=job_env['CUDA_VISIBLE_DEVICES'], returncode=r.returncode,
                          postcheck=postcheck,
                          seconds=time.monotonic()-start,
-                         tuning_cache=str(tune) if a.isolated_tuning else None,
+                         tuning_cache=str(tune),
                          tuning_sha256=hashlib.sha256(tune.read_bytes()).hexdigest() if tune.exists() else None))
         (out/'runs.json').write_text(json.dumps(runs, indent=2))
         print('END', name, r.returncode, flush=True)
