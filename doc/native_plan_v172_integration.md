@@ -54,7 +54,7 @@ Decisions below are code-review findings. Runtime evidence is added as verificat
 | Native Nemotron assignment and variable-width MGEMM | New fused MoE kernels/autotuning (`4ab174e8`, `e7a7bf42`) | **Independent** | Retain existing latent-MoE R12/R16 and kernel slice contracts; caller/kernel selection changes are not proof they are obsolete. |
 | Windows disk-cache close/liveness fixes, OpenMP thread policy, WDDM physical memory, stop-mask cache | Updated writer priority, CPU host affinity/dispatch, prefill subdivision | **Independent** | Retain: new writer priority does not close the same file or replace process liveness; affinity is not the worker's OpenMP wait policy; subdivision is not WDDM physical-memory accounting. |
 
-Outside native IR, the integration adopts upstream HY4 serialized metadata and PLE branch-scale handling, grouped-MoE duplicate-dispatch removal, and attention-residual resource selection. Native-only ownership, synchronization, allocation and precision guards remain. Quantitative divergence and final targeted test evidence are pending.
+Outside native IR, the integration adopts upstream HY4 serialized metadata and PLE branch-scale handling, grouped-MoE duplicate-dispatch removal, and attention-residual resource selection. Native-only ownership, synchronization, allocation and precision guards remain. The corresponding contract, grouped-dispatch, MLA precision, PLE and attention-residual regression tests pass; full-model evidence remains in progress.
 
 In the four affected shared files (`block_sparse_mlp.py`, `mla_attn.py`, `ple.py`, `attn_residual_triton.py`), the local diff against each release falls from 215 changed lines before integration to 55 after reconciliation. This is a maintenance-diff measure, not a correctness claim or a count of removed capabilities.
 
@@ -90,11 +90,11 @@ The existing MSVC/CUDA toolchain compiled all 219 units successfully in 925.403 
 
 The wheel's source inventory and extension match that proof exactly. Extension SHA256: `bc40033e1c2494f92f4f7776ac26b71a46088f0e45fa1b9c7ba3b3c847734cce`. Initial wheel SHA256: `f345b9b6d76ae984251822cda0b7c0f863bdd58c13ea7399744411d9ef0dce44`. `wheel-candidate/proof.json` also records the preserved v1.7.0 rollback wheel. Installation has not yet occurred.
 
-The first focused run passed 162 tests and six subtests, with two failures in a grouped-MoE test stub that did not accept upstream's new `fhs_ext` keyword. The full suite is running after correcting that stub. Eight early failures expose manually constructed disk-cache and generator fixtures missing the new cache-salt/model-config interfaces. Those fixtures now provide the required fields; their targeted rerun passes all 21 tests, including all eight failures. No production behavior, assertion, tolerance or correctness gate was changed. Broad-suite and grouped-dispatch final results remain pending.
+The first focused run passed 162 tests and six subtests, with two failures in a grouped-MoE test stub that did not accept upstream's new `fhs_ext` keyword. Eight other early failures exposed manually constructed disk-cache and generator fixtures missing the new cache-salt/model-config interfaces. Their targeted rerun passed all 21 tests, including all eight failures. The completed regression results and compatibility corrections are detailed below. No production behavior, assertion, tolerance or correctness gate was changed to accommodate these fixtures.
 
 Installed-wheel validation will reuse the HY4 single/TP2/TP3 HTTP procedure and the existing Nemotron MTP B1-4 HTTP audit. The latter pins its existing single-device workload to logical GPU 0 under the required three-device visibility; its staged visibility assertion and Windows bootstrap are adapted accordingly. Audit timings are not performance benchmarks. Persistent Tabby configuration and authentication files are hash-checked around each server run.
 
-Model results, acceptance, long-context gates, incidental timings and actual TabbyAPI requests: pending.
+Model results, acceptance, long-context gates, incidental timings and actual TabbyAPI requests: in progress.
 
 ### Broad regression suite
 
@@ -109,8 +109,29 @@ Verification compatibility corrections:
 - New upstream CPU-tier tests assumed the last supported variant was the static heuristic. On this MSVC build the list ends in `avx2_sk`, while the documented non-split heuristic is `avx2`. Expectations now exclude split-K variants from the static heuristic, retaining all tier selection, layout, capability, benchmark and live-layer-lock assertions. All 13 targeted fixture/tier checks pass.
 - Four unchanged warning tests encounter the previously documented `unittest.assertWarns`/Transformers lazy-import interaction (`torchvision` is absent) after broad-suite imports. The established fresh-process gate passes all 32 tests and 13 subtests, including these four. No dependency change or warning suppression was used.
 
-The separately selected slow tests, CPU flags, per-GPU MGEMM and model-site gates are still in progress. Final totals will reconcile their overlap with broad-suite skips; subtest events are recorded separately rather than inflating unique test counts.
+The separate slow gate passes 8 tests; the CPU-flags gate passes 45; the configured Qwen recurrent cancellation test passes with exact resumed/fresh output. After reconciling overlap, the regression total is **8,330 passed and 564 skipped**, with no unresolved failures or missing cases. Each of the three GPUs passes 390 variable-width MGEMM cases (1,170 manual kernel cases). DeepSeek V4.1's actual target/MTP weights pass 215 hyperconnection specializations and 860 exact cases in each of eager and graph modes (1,720 manual parity cases).
+
+`regression-summary.json` contains every test identity, its final outcome, and exact skip reasons from `gates/skip-audit/skip-audit.xml`. The skip-only audit ran with slow tests enabled, and completed without failures. Remaining skips are:
+
+| Reason | Cases |
+| --- | ---: |
+| Upstream model-registry fixtures not configured/available | 406 |
+| Vision loader requires an upstream model-root fixture | 9 |
+| Specific LFM2.5 mul1 ladder checkpoint absent | 8 |
+| Linux-only, ROCm-only, or `/dev/shm` requirement on Windows | 99 |
+| Inapplicable shape combinations or explicitly duplicated GEMV coverage | 36 |
+| FP16 MMA dispatch disabled by the existing configuration | 2 |
+| Row-table fixture cannot obtain its required locked-memory headroom | 2 |
+| Single-group affinity API inapplicable to this Windows processor-group configuration | 2 |
+
+An unconfigured upstream alias is not a claim that every related architecture's weights are absent. Established local quantizations are exercised by the dedicated model harnesses below, rather than inventing replacements for upstream stub/HF/reference fixtures. The complete per-alias/per-test list is retained in the summary. Subtest events are recorded separately rather than inflating unique test counts. Full-model gates remain in progress.
+
+### Model verification checkpoint
+
+GLM layer-split verification passes exact 256-token stock/native parity and the existing logits, residual, routing, final-hidden, transfer, recurrent-state and position checks, with 45 native blocks selected. It uses logical GPUs 0 and 2. Its incidental 32-token decode samples are 42.86 tok/s stock and 48.62 tok/s native; the preceding v1.7.0 layer-split gate reported 43.86 and 50.09. These brief samples do not show a substantial regression and are not comparable to TP/MTP headline figures.
+
+The first GLM TP2 attempt stopped during cold warmup because the old validator replaced production warmup and changed a module timeout constant. Upstream `847bf707` binds the normal timeout in a function default, so that monkeypatch no longer extended the replacement's calls. The validator now invokes the actual production serial warmup and its explicit 600-second timeout, preserving all model correctness gates and normal inference timeouts. The failed attempt remains under `gates/glm-two`; the retry is separately recorded under `gates/glm-two-r2`. This is a validation-harness correction, not a production timeout increase.
 
 ## Remaining issues
 
-Suite, model gates, wheel installation and TabbyAPI validation are not yet complete. Final status will be PASS, PARTIAL or FAIL according to observed results. The final report will enumerate uncompleted cases and precise causes, and will not infer success from loading or historical evidence.
+The regression suite is complete. Model gates, wheel installation and TabbyAPI validation remain in progress. Final status will be PASS, PARTIAL or FAIL according to observed results. The final report will enumerate uncompleted cases and precise causes, and will not infer success from loading or historical evidence.

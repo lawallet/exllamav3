@@ -24,6 +24,18 @@ generate('util/validate_v170_runtime.py', 'util/validate_v172_runtime.py', [
     ("    unknown = set(a.only) - jobs.keys()", "    jobs['v172-contracts'] = (['-m', 'pytest', 'tests/test_v172_compatibility.py', 'tests/generator/test_prefill_scheduling.py', 'tests/generator/test_failure_containment.py', 'tests/cache/test_disk_cache.py::test_unreadable_checkpoint_falls_back_to_a_lower_one', 'tests/modules/draft/test_dflash2.py::test_tp_target_is_supported_during_attach', 'tests/test_native_upstream_residual.py', 'tests/test_native_hy4_tp_contracts.py', 'tests/tp/test_tp_export_mla.py', 'tests/modules/moe/test_grouped_dispatch_once.py', 'tests/kernels/hyperconnections/test_attn_res.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-contracts.xml')], '2,1,0')\n    jobs['v172-cpu-fixtures'] = (['-m', 'pytest', 'tests/cache/test_disk_cache.py::test_unreadable_checkpoint_falls_back_to_a_lower_one', 'tests/modules/draft/test_dflash2.py::test_tp_target_is_supported_during_attach', 'tests/generator/test_prefill_scheduling.py', 'tests/generator/test_failure_containment.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-cpu-fixtures.xml')], '2,1,0')\n    unknown = set(a.only) - jobs.keys()"),
 ])
 generate('util/validate_v172_runtime.py', 'util/validate_v172_runtime.py', [
+    ("    validator.write_text(source,encoding='utf-8')",
+     "    # Exercise the production serial warmup, including its explicit timeout.\n"
+     "    begin = source.index('        # A cold rank can spend minutes compiling')\n"
+     "    end = source.index(\"        save('warmup.json'\", begin)\n"
+     "    source = source[:begin] + (\n"
+     "        '        failures = model.warmup(cache=cache, max_chunk_size=256, max_batch_size=max(a.batches),\\n'\n"
+     "        '                                max_q_len=6, long_context=True)\\n'\n"
+     "        '        if model.loaded_tp:\\n'\n"
+     "        '            from exllamav3.model.model_tp import WARMUP_TIMEOUT\\n'\n"
+     "        '            model.tp_drain_acks(timeout=WARMUP_TIMEOUT)\\n'\n"
+     "    ) + source[end:]\n"
+     "    validator.write_text(source,encoding='utf-8')"),
     ("    unknown = set(a.only) - jobs.keys()",
      "    jobs['v172-fixture-final'] = (['-m', 'pytest',\n"
      "        'tests/moe_cpu/test_tier_dispatch.py',\n"
@@ -33,6 +45,17 @@ generate('util/validate_v172_runtime.py', 'util/validate_v172_runtime.py', [
      "        'tests/test_native_laguna_guard.py::TestLaguna::test_export_before_scale_and_residual_param',\n"
      "        'tests/test_v170_compatibility.py::test_generated_page_completes_another_jobs_pending_prefill',\n"
      "        '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-fixture-final.xml')], '2,1,0')\n"
+     "    unknown = set(a.only) - jobs.keys()"),
+])
+
+generate('util/validate_v172_runtime.py', 'util/validate_v172_runtime.py', [
+    ("    unknown = set(a.only) - jobs.keys()",
+     "    if 'skip-audit' in a.only:\n"
+     "        summary = json.loads((ROOT/'native-results/v1.7.2-integration/pre-skip-audit-summary.json').read_text())\n"
+     "        cases = out/'skip-audit-cases.txt'\n"
+     "        cases.write_text('\\n'.join(summary['skipped']), encoding='utf-8')\n"
+     "        jobs['skip-audit'] = (['-m', 'pytest', '@'+str(cases), '--slow', '-q', '-rs', '-p', 'util.v166_test_progress',\n"
+     "            '--tb=short', '--junitxml='+str(out/'skip-audit.xml')], '2,1,0')\n"
      "    unknown = set(a.only) - jobs.keys()"),
 ])
 

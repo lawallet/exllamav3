@@ -153,6 +153,16 @@ def main():
     assert source.count('Cache(draft, max_num_tokens=65536,') == 1
     source = source.replace('Cache(model, max_num_tokens=65536,', 'Cache(model, **cache_kwargs, max_num_tokens=65536,')
     source = source.replace('Cache(draft, max_num_tokens=65536,', 'Cache(draft, **cache_kwargs, max_num_tokens=65536,')
+    # Exercise the production serial warmup, including its explicit timeout.
+    begin = source.index('        # A cold rank can spend minutes compiling')
+    end = source.index("        save('warmup.json'", begin)
+    source = source[:begin] + (
+        '        failures = model.warmup(cache=cache, max_chunk_size=256, max_batch_size=max(a.batches),\n'
+        '                                max_q_len=6, long_context=True)\n'
+        '        if model.loaded_tp:\n'
+        '            from exllamav3.model.model_tp import WARMUP_TIMEOUT\n'
+        '            model.tp_drain_acks(timeout=WARMUP_TIMEOUT)\n'
+    ) + source[end:]
     validator.write_text(source,encoding='utf-8')
     sites = stage/'util/check_deepseek_v41_sites.py'
     source = sites.read_text(encoding='utf-8')
@@ -471,6 +481,12 @@ def main():
         'tests/test_native_laguna_guard.py::TestLaguna::test_export_before_scale_and_residual_param',
         'tests/test_v170_compatibility.py::test_generated_page_completes_another_jobs_pending_prefill',
         '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-fixture-final.xml')], '2,1,0')
+    if 'skip-audit' in a.only:
+        summary = json.loads((ROOT/'native-results/v1.7.2-integration/pre-skip-audit-summary.json').read_text())
+        cases = out/'skip-audit-cases.txt'
+        cases.write_text('\n'.join(summary['skipped']), encoding='utf-8')
+        jobs['skip-audit'] = (['-m', 'pytest', '@'+str(cases), '--slow', '-q', '-rs', '-p', 'util.v166_test_progress',
+            '--tb=short', '--junitxml='+str(out/'skip-audit.xml')], '2,1,0')
     unknown = set(a.only) - jobs.keys()
     if unknown: parser.error(f'Unknown gates: {unknown}')
     runs = []
