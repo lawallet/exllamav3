@@ -1,0 +1,89 @@
+# ExLlamaV3 v1.7.2 native IR integration
+
+Status: **IN PROGRESS**. No build, model or deployment success is implied by this working report.
+
+## Branch and upstream integration
+
+- Original branch: `integration/v1.7.0-native-ir-tp-moe`.
+- Original HEAD: `308a3934945e369dbf95675f3d08973b6b9de08e`.
+- Dedicated integration branch: `native-ir-v172-integration`, created at that HEAD before the merge or production edits.
+- Previous upstream: v1.7.0 plus Windows cuBLASLt link correction, `1a572759cac402190a9a2b4e0d2cd0bed08c0896`.
+- Target: v1.7.2, `896a4f1213ce48138cc5837a6417d41cf5d4bf33`; local tag matches `git ls-remote upstream refs/tags/v1.7.2`.
+- Cumulative change: 169 commits after the integrated upstream ancestor, across 209 files. This includes v1.7.1 and the subsequent v1.7.2 changes.
+- Merge commit and final HEAD: pending completion.
+- Evidence root: `native-results/v1.7.2-integration`.
+- `premerge/inputs.json` records all preexisting branch refs and untracked-file hashes, plus installed package/source/binary provenance. The installed baseline matches every development source file; extension SHA256 is `9da593e2d72143f32f1e485ffd027dfa99acc519cd91dfdd2d44d6bd17dfd776`.
+- No merge back or push is authorized or performed. Final preservation audit is pending.
+
+The merge uses `git merge --no-commit --no-ff v1.7.2`. Nine files have textual conflicts:
+
+| File | Resolution |
+| --- | --- |
+| `libtorch/blocksparse_mlp_bc.h` | Keep native prepared-allocation lifetime property and upstream optional auxiliary-stream argument. |
+| `model/model_tp.py` | Upstream dispatch API and 60-second steady-state timeout; retain serial native warmup and its 600-second rank compilation timeout. Keep diagnostics. Deduplicate previous-ID transport. |
+| `model/model_tp_backend.py` | Keep upstream direct reduction for eligible ordinary paths; preserve HY4 full-FP32 reduction before its latent projection. Exclude that contract from deferred 16-bit-wire reduction. |
+| `model/model_tp_fn.py` | Keep OpenMP thread policy, native registration and warmup synchronization alongside upstream deferred-state cleanup. Receive previous IDs once, on the CPU. |
+| `modules/attn_residual_triton.py` | Adopt upstream compiled-footprint configuration selection in place of the fixed local one-stage workaround. |
+| `modules/block_sparse_mlp.py` | Adopt upstream bounded prefill waves and duplicate-dispatch removal; retain native assignment and HY4 latent ownership/precision boundaries. |
+| `modules/mla_attn.py` | Adopt upstream gate/config/tensor serialization, retaining full-head ownership validation, allocation accounting and the existing attention-input precision policy. |
+| `modules/ple.py` | Adopt upstream normalization/branch-scale serialization, including contiguous import; retain allocation accounting for those weights. |
+| `version.py` | `1.7.2+nativeplan.v2.tp.moe1.ds41.1.omp1.pipe1.attn1.wddm1.hy4.2`. |
+
+Semantic reconciliation also settles `resid_pending_ar` before native entry, and carries Qwen's upstream successor-site hidden-state export through native execution. These preserve existing execution boundaries rather than adding architecture support.
+
+## Overlapping fixes audit
+
+Decisions below are code-review findings. Runtime evidence is added as verification completes; an unrun test is not evidence of equivalence.
+
+| Local fix | Upstream counterpart | Equivalence/classification | Disposition and evidence |
+| --- | --- | --- | --- |
+| HY4 previous-token arena transport | `e8c77500394948bce07a8209ce63e210da1603d1` | **Complementary**: same serialization requirement; upstream receives CUDA history while PLE consumes CPU IDs. | Adopt upstream list entry; retain CPU receive as a condition in the common loop. Remove separate local receive and duplicate send. Existing chunk/history and TP lifecycle oracles required. |
+| MLA pool mode/keys, sinks, window, table RoPE, head/output gates | `e8c77500` | **Superseded** for serialized content. Upstream stores constructor gate keys rather than deriving them from loaded children. | Use upstream export/import and tensor lists. Roundtrip and actual HY4 owner-oracles required. |
+| MLA full-head guard and pool/sink allocation accounting | `e8c77500` retains whole-layer allocation, but does not add the local accounting or explicit head-count guard | **Complementary** | Retain. Owner identity alone is not used to weaken the existing full-head invariant. |
+| PLE head/value normalization and branch scales | `e8c77500` | **Superseded** for serialized semantics, with upstream contiguous import | Adopt upstream. Remove redundant dictionary entry. Retain head/value/branch-scale storage accounting, which upstream still omits. |
+| HY4 FP32 latent-MoE sum before half conversion/projection | `e8c77500`, `284d88d3` | **Independent** of metadata fixes; **conflicting** with eligibility for new direct reductions | Retain reduction-before-projection. Direct reduction uses a 16-bit wire representation and does not replace this guarantee. |
+| HY4 input/output owner-synchronized latent projections and replicated shared experts | `e8c77500`, `ee02bf86`, `284d88d3` | **Complementary** | Retain model-specific implementation. Deterministic residual mixing does not synchronize replicated projection results or change latent rounding order. |
+| Duplicate grouped-MoE tier dispatch | `598396db` and subsequent bounded-wave prefill | **Superseded**: both remove the repeated else branch, not merely a similar optimization | Adopt upstream branch in full; retain existing exactly-once oracle. This removes the large local deletion outside native IR. |
+| Fixed attention-residual shared-memory workaround | `5d757596` compiled-footprint ladder | **Superseded**: upstream probes compiled resource usage and selects a fitting configuration | Remove hardcoded rank-64/106496-byte condition. Existing attention-residual correctness tests required on this machine. |
+| TP cold-start warmup and serial rank compilation | `847bf707` | **Complementary**: upstream increases timeout and drains acknowledgments, but does not serialize identical-device Triton compilation or automatically warm a generator | Retain serial warmup, completion synchronization and per-cache marker; use upstream normal dispatch changes. |
+| Native residual input flush | `284d88d3` deferred all-reduce + residual/RMSNorm | **Conflicting**: old flush would add a local partial before its collective | Reconcile by completing pending reduction before addition. Add targeted exactly-once boundary test. |
+| Native Qwen block export | `180bd976` / `d3417c97` successor-site export and flattened MTP normalization | **Conflicting**: old native export takes the stream mean | Use successor native mix output for deferred export; adopt upstream MTP input normalization. Targeted export test and model MTP gates required. |
+| MLA Q/KV FP16 prefill accuracy policy | `d2dfe3e1` changes upstream test reference to FP16 | **Independent**: changing a reference test does not constrain production INT8 input projections | Retain production precision policy and seeded correctness tests; do not weaken the previous 2% bound. |
+| Native captured MoE allocation retention | `aac7c0fc`, `77fd6526` shared-expert auxiliary stream and stale-output fix | **Complementary** | Retain allocation lifetime ownership. Upstream avoids auxiliary stream creation/use during capture and joins before the shared merge. Preserve upstream empty-row fix. |
+| HY4 captured DFly correction, index-update and pool-selection regions | `3f98d5d9` wide MLA selection export; `9e6498ac` DFlash2 looped targets/selector softcap | **Complementary** | Upstream selection export now preserves every verification row, including widths beyond the decode limit. Native hooks operate below that exporter and retain upstream history/rewind scheduling. Generic DFlash2 looped-target support does not replace the HY4-specific DFly correction region. |
+| Native Nemotron assignment and variable-width MGEMM | New fused MoE kernels/autotuning (`4ab174e8`, `e7a7bf42`) | **Independent** | Retain existing latent-MoE R12/R16 and kernel slice contracts; caller/kernel selection changes are not proof they are obsolete. |
+| Windows disk-cache close/liveness fixes, OpenMP thread policy, WDDM physical memory, stop-mask cache | Updated writer priority, CPU host affinity/dispatch, prefill subdivision | **Independent** | Retain: new writer priority does not close the same file or replace process liveness; affinity is not the worker's OpenMP wait policy; subdivision is not WDDM physical-memory accounting. |
+
+Outside native IR, the integration adopts upstream HY4 serialized metadata and PLE branch-scale handling, grouped-MoE duplicate-dispatch removal, and attention-residual resource selection. Native-only ownership, synchronization, allocation and precision guards remain. Quantitative divergence and final targeted test evidence are pending.
+
+In the four affected shared files (`block_sparse_mlp.py`, `mla_attn.py`, `ple.py`, `attn_residual_triton.py`), the local diff against each release falls from 215 changed lines before integration to 55 after reconciliation. This is a maintenance-diff measure, not a correctness claim or a count of removed capabilities.
+
+Other reviewed changes affecting execution include GDN rewind batching, DFlash2 looped targets and selector softcap, long-prefill subdivisions, QSA quantized prefill and batched graphs, CPU host affinity restoration and asynchronous H2D, MTP-in-TP GPU state transfer, and shared-expert empty-row synchronization.
+
+## Verification
+
+### Environment and procedure
+
+The preserved runtime is Windows, Python 3.13.12, Torch 2.9.0+cu128, CUDA 12.8, with TabbyAPI at `D:\tabbyAPI`. Dependencies are unchanged. `_setmaxstdio(4096)` is applied by the established build/test/bootstrap helpers, including spawned TP workers.
+
+Primary visibility is `CUDA_VISIBLE_DEVICES=2,1,0`: logical 0 and 1 are 96-GB RTX PRO 6000 Blackwell GPUs; logical 2 is the 48-GB RTX 4090 D. `premerge/inputs.json` records their UUIDs.
+
+Relevant processes explicitly use `EXL3_WDDM_MEMORY=1`, `EXL3_TP_REDUCE_THREADS=1`, and `EXL3_NGRAM_STREAM=1`. Native model runs start with `EXL3_NATIVE_PLAN=1`; paired stock/native harnesses explicitly toggle parent and worker modes. The fixture-based pytest suite starts with native mode disabled and exercises its own opt-in/guard cases. Process environment records accompany each run. No diagnostic environment is inherited into the normal verification harness. Explicit oracle instrumentation is identified separately.
+
+The established MSVC 14.44 toolchain is present. Visual Studio's LLVM directory contains clang-format/clang-tidy, but no clang-cl compiler. Upstream `EXL3_MOE_CLANG_CL` is optional; unset retains MSVC and ABI-compatible CPU dispatch. Initial build uses that existing configuration. CPU kernel correctness and compiler limitations will be recorded from actual results. No compiler/dependency replacement is made just to simplify integration.
+
+The updated cooperative autotuner uses version 7 cache salting, actual-device shared-memory limits, staged shape/grid selection, and allocator-backed L2 thrashing with smaller-buffer/OOM fallback. Cold tuning must occur before graph capture. Native warmup and capture preparation remain in place. Private integration caches separate new tuning from historical performance evidence; ordinary cold timings are not compared as warmed throughput.
+
+### Recovered established coverage and baselines
+
+`doc/native_plan_v170_integration.md` is the latest applicable report. It records 8,177 passed and 536 skipped cases after targeted fresh-process reruns, plus model/HTTP gates. Historical results are not counted as current passes.
+
+Available checkpoints: GLM 5.3 3.05bpw, Qwen3.8 4bpw, HY4 Flash 4bpw, DeepSeek V4.1 2.1bpw, DeepSeek V4 3.04bpw, Nemotron3.5 4.23bpw, Gemma4 31B 6bpw, Devstral2 123B 4bpw. MiMo/Laguna actual weights are absent; structural/guard tests remain applicable. The historical V4.1 1.68bpw checkpoint is absent, so its 27.34/21.85 tok/s figures are not matched baselines for 2.1bpw.
+
+Established qualifications are preserved: mixed-GPU TP3 uses exact local-stage/rank checks plus the existing stock-repeat error envelope; Qwen batched MTP B2–4 has documented fallback; HY4 TP rejects attached DFly2; TabbyAPI's existing HY4 backend does not attach DFly2. Single-target HY4 DFly2 is verified through the engine harness. No known-good DeepSeek V4.1 model-level CPU-offload fixture was established in the latest integration; CPU kernels/host/dispatch tests remain applicable.
+
+Current results, acceptance, long-context gates, incidental timings, wheel provenance and actual TabbyAPI requests: pending.
+
+## Remaining issues
+
+Build, suite, model gates, wheel installation and TabbyAPI validation are not yet complete. Final status will be PASS, PARTIAL or FAIL according to observed results. The final report will enumerate uncompleted cases and precise causes, and will not infer success from loading or historical evidence.

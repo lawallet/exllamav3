@@ -105,6 +105,7 @@ def test_mla_flags_survive_export():
 def test_hy4_pooling_gates_and_sinks_survive_owner_export():
     flags=dict(indexer_mode='full',index_n_heads=4,index_head_dim=32,index_topk=2048,
                index_kpool=4,index_kpool_mode='proj',window=512,key_sinks='sinks',
+               key_head_gate='head_gate',key_out_gate='out_gate',
                index_keys={'ape':'pool.ape','pool_value':'pool.value'})
     m=bare_mla(**flags)
     m.head_gate=FakeChild('head_gate');m.out_gate=FakeChild('out_gate')

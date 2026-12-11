@@ -30,7 +30,7 @@ def test_atomic_grouped_dispatch_once(monkeypatch, rows):
                               temp_intermediate_g=None, temp_intermediate_u=None),
         multi_up=multi, multi_down=multi, act_limit=0., act_limit2=0., mtile_ok=False,
         _batch_recon_layer=lambda y: None,
-        cpu_split_combine=lambda result, *args: result,
+        cpu_split_combine=lambda result, *args, **kwargs: result,
         tp_reduce=False, shared_experts=None, shared_experts_post_norm=None,
         routed_post_norm=None, shared_gate=None,
     ))
