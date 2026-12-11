@@ -163,6 +163,8 @@ def main():
         '            from exllamav3.model.model_tp import WARMUP_TIMEOUT\n'
         '            model.tp_drain_acks(timeout=WARMUP_TIMEOUT)\n'
     ) + source[end:]
+    if a.version.startswith('1.7.0'):
+        source = source.replace('model.tp_drain_acks(timeout=WARMUP_TIMEOUT)', 'model.tp_drain_acks()')
     validator.write_text(source,encoding='utf-8')
     sites = stage/'util/check_deepseek_v41_sites.py'
     source = sites.read_text(encoding='utf-8')

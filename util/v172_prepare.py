@@ -38,6 +38,8 @@ generate('util/validate_v172_runtime.py', 'util/validate_v172_runtime.py', [
      "        '            from exllamav3.model.model_tp import WARMUP_TIMEOUT\\n'\n"
      "        '            model.tp_drain_acks(timeout=WARMUP_TIMEOUT)\\n'\n"
      "    ) + source[end:]\n"
+     "    if a.version.startswith('1.7.0'):\n"
+     "        source = source.replace('model.tp_drain_acks(timeout=WARMUP_TIMEOUT)', 'model.tp_drain_acks()')\n"
      "    validator.write_text(source,encoding='utf-8')"),
     ("    unknown = set(a.only) - jobs.keys()",
      "    jobs['v172-fixture-final'] = (['-m', 'pytest',\n"
