@@ -255,6 +255,23 @@ def main():
         source = source.replace('(1,2,4,5,12,17,33,49,65)', '(1,2,4,5,12,17,33,49,65,80,96,112,128,144)')
         source = source.replace('(1,5,17,33,49,65)', '(1,5,17,33,49,65,80,96,112,128,144)')
         mgemm.write_text(source, encoding='utf-8')
+    if any(name.startswith('nemotron-') for name in a.only):
+        validator = stage/'util/validate_native_moe.py'
+        source = validator.read_text(encoding='utf-8')
+        old = "('EXL3_NATIVE_PLAN', 'EXL3_NATIVE_QWEN_BLOCK', 'EXL3_NATIVE_GLM_BLOCK')"
+        assert source.count(old) == 1
+        source = source.replace(old, "('EXL3_NATIVE_QWEN_BLOCK', 'EXL3_NATIVE_GLM_BLOCK')")
+        source = source.replace('    import torch\n',
+            "    assert os.environ.get('EXL3_NATIVE_PLAN') == '1'\n    import torch\n", 1)
+        source = source.replace('from exllamav3.modules import native_moe',
+                                'from exllamav3.modules import native_moe, native_plan\n    assert native_plan.enabled', 1)
+        anchor = '        cache_capacity=capacity, loaded_allocated=torch.cuda.memory_allocated(),'
+        assert source.count(anchor) == 1
+        source = source.replace(anchor,
+            "        native_plan_enabled=native_plan.enabled,\n"
+            "        environment={k:v for k,v in os.environ.items() if k.startswith(('EXL3_', 'EXLLAMAV3_', 'CUDA_', 'TRITON_', 'PYTHON', 'TORCH_', 'OMP_', 'KMP_'))},\n" + anchor)
+        compile(source, str(validator), 'exec')
+        validator.write_text(source, encoding='utf-8')
     (stage/'doc').mkdir()
     for p in (ROOT/'doc').glob('*prompt.txt'):
         shutil.copy2(p, stage/'doc'/p.name)
@@ -549,6 +566,9 @@ def main():
             if postcheck:
                 r = subprocess.run([sys.executable, *postcheck],
                     cwd=stage, env=job_env, stdout=log, stderr=subprocess.STDOUT)
+        effective = out/name/'environment.json'
+        if name.startswith('nemotron-') and effective.exists():
+            tune = Path(json.loads(effective.read_text())['environment']['EXLLAMAV3_TUNE_CACHE'])
         runs.append(dict(name=name, args=cmd, devices=job_env['CUDA_VISIBLE_DEVICES'], returncode=r.returncode,
                          postcheck=postcheck,
                          seconds=time.monotonic()-start,

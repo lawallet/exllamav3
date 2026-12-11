@@ -93,6 +93,31 @@ generate('util/validate_v172_runtime.py', 'util/validate_v172_runtime.py', [
      "    jobs['v172-devstral-contracts'] = (['-m', 'pytest', 'tests/kernels/tp/test_tp_direct_ar.py', 'tests/test_native_tp_trace_observer.py', 'tests/test_native_tp.py', 'tests/test_native_devstral_guard.py', 'tests/test_native_upstream_residual.py', '-q', '-p', 'util.v166_test_progress', '--tb=short', '--junitxml='+str(out/'v172-devstral-contracts.xml')], '2,1,0')\n    unknown = set(a.only) - jobs.keys()"),
 ])
 
+generate('util/validate_v172_runtime.py', 'util/validate_v172_runtime.py', [
+    ("    (stage/'doc').mkdir()", """    if any(name.startswith('nemotron-') for name in a.only):
+        validator = stage/'util/validate_native_moe.py'
+        source = validator.read_text(encoding='utf-8')
+        old = "('EXL3_NATIVE_PLAN', 'EXL3_NATIVE_QWEN_BLOCK', 'EXL3_NATIVE_GLM_BLOCK')"
+        assert source.count(old) == 1
+        source = source.replace(old, "('EXL3_NATIVE_QWEN_BLOCK', 'EXL3_NATIVE_GLM_BLOCK')")
+        source = source.replace('    import torch\\n',
+            "    assert os.environ.get('EXL3_NATIVE_PLAN') == '1'\\n    import torch\\n", 1)
+        source = source.replace('from exllamav3.modules import native_moe',
+                                'from exllamav3.modules import native_moe, native_plan\\n    assert native_plan.enabled', 1)
+        anchor = '        cache_capacity=capacity, loaded_allocated=torch.cuda.memory_allocated(),'
+        assert source.count(anchor) == 1
+        source = source.replace(anchor,
+            "        native_plan_enabled=native_plan.enabled,\\n"
+            "        environment={k:v for k,v in os.environ.items() if k.startswith(('EXL3_', 'EXLLAMAV3_', 'CUDA_', 'TRITON_', 'PYTHON', 'TORCH_', 'OMP_', 'KMP_'))},\\n" + anchor)
+        compile(source, str(validator), 'exec')
+        validator.write_text(source, encoding='utf-8')
+    (stage/'doc').mkdir()"""),
+    ("        runs.append(dict(name=name, args=cmd", """        effective = out/name/'environment.json'
+        if name.startswith('nemotron-') and effective.exists():
+            tune = Path(json.loads(effective.read_text())['environment']['EXLLAMAV3_TUNE_CACHE'])
+        runs.append(dict(name=name, args=cmd"""),
+])
+
 generate('util/run_v170_campaign.py', 'util/run_v172_campaign.py', [
     ("    env = dict(os.environ, CUDA_VISIBLE_DEVICES='2,1,0', EXL3_NGRAM_STREAM='1',", "    env = {k:v for k,v in os.environ.items() if not k.startswith(('EXL3_', 'EXLLAMAV3_'))}\n    env.update(CUDA_VISIBLE_DEVICES='2,1,0', EXL3_NGRAM_STREAM='1', EXL3_WDDM_MEMORY='1', EXL3_NATIVE_PLAN='1', EXL3_TP_REDUCE_THREADS='1',"),
     ("environment=job.get('env', {}),", "environment={k:v for k,v in job_env.items() if k.startswith(('EXL3_', 'EXLLAMAV3_', 'CUDA_', 'TRITON_', 'OMP_', 'KMP_', 'PYTHON', 'TORCH_'))},"),
@@ -139,4 +164,22 @@ generate('util/validate_v166_http.py', 'util/validate_v172_nemotron_http.py', [
     ("same_input_oracles=len(shadow), observed_native_rows=sorted(dispatched), passed=True)",
      "same_input_oracles=len(shadow), observed_native_rows=sorted(dispatched),\n"
      "                    acceptance=[dict(name=r['name'], jobs=r['diagnostics']['jobs']) for r in rows], passed=True)"),
+])
+
+generate('util/validate_v172_nemotron_http.py', 'util/validate_v172_nemotron_http.py', [
+    ("    server.write_text(source, encoding='utf-8')", """    source = source.replace('from exllamav3.modules import native_moe',
+        'from exllamav3.modules import native_moe, native_plan\\n'
+        'assert native_plan.enabled and os.environ["EXL3_NATIVE_PLAN"] == "1"\\n'
+        'EXTENSION_SHA256 = hashlib.sha256(Path(ext.__file__).read_bytes()).hexdigest()', 1)
+    source = source.replace("        ir=native_moe.enabled,mode=state['mode']",
+        "        native_plan_enabled=native_plan.enabled,extension_sha256=EXTENSION_SHA256,\\n"
+        "        environment={k:v for k,v in os.environ.items() if k.startswith(('EXL3_','EXLLAMAV3_','CUDA_','TRITON_','PYTHON','TORCH_','OMP_','KMP_'))},\\n"
+        "        ir=native_moe.enabled,mode=state['mode']", 1)
+    compile(source, str(server), 'exec')
+    server.write_text(source, encoding='utf-8')"""),
+    ("                report['status_before'] = status", """                assert status['native_plan_enabled']
+                for name in ('CUDA_VISIBLE_DEVICES', 'EXL3_NATIVE_PLAN', 'EXL3_WDDM_MEMORY',
+                             'EXL3_NGRAM_STREAM', 'EXL3_TP_REDUCE_THREADS'):
+                    assert status['environment'][name] == env[name]
+                report['status_before'] = status"""),
 ])

@@ -32,6 +32,15 @@ def main():
     source = source.replace("assert os.environ['CUDA_VISIBLE_DEVICES']=='2' and torch.cuda.device_count()==1",
         "assert os.environ['CUDA_VISIBLE_DEVICES']=='2,1,0' and torch.cuda.device_count()==3")
     source = source.replace('import torch\n', 'sys.path.insert(0, str(ROOT / '+chr(34)+'util'+chr(34)+'))\nfrom v166_test_progress import pytest_configure\npytest_configure(None)\nimport torch\n', 1)
+    source = source.replace('from exllamav3.modules import native_moe',
+        'from exllamav3.modules import native_moe, native_plan\n'
+        'assert native_plan.enabled and os.environ["EXL3_NATIVE_PLAN"] == "1"\n'
+        'EXTENSION_SHA256 = hashlib.sha256(Path(ext.__file__).read_bytes()).hexdigest()', 1)
+    source = source.replace("        ir=native_moe.enabled,mode=state['mode']",
+        "        native_plan_enabled=native_plan.enabled,extension_sha256=EXTENSION_SHA256,\n"
+        "        environment={k:v for k,v in os.environ.items() if k.startswith(('EXL3_','EXLLAMAV3_','CUDA_','TRITON_','PYTHON','TORCH_','OMP_','KMP_'))},\n"
+        "        ir=native_moe.enabled,mode=state['mode']", 1)
+    compile(source, str(server), 'exec')
     server.write_text(source, encoding='utf-8')
     evidence = stage/'native-results/nemotron-wheel-test'
     runtime = evidence/'runtime'
@@ -83,6 +92,10 @@ def main():
                     time.sleep(2)
                 assert status['version'] == a.version, status
                 assert status['generator']['drafts'] == 3 and status['ir']
+                assert status['native_plan_enabled']
+                for name in ('CUDA_VISIBLE_DEVICES', 'EXL3_NATIVE_PLAN', 'EXL3_WDDM_MEMORY',
+                             'EXL3_NGRAM_STREAM', 'EXL3_TP_REDUCE_THREADS'):
+                    assert status['environment'][name] == env[name]
                 report['status_before'] = status
                 print('SERVER READY', status['version'], flush=True)
                 # The saved tuning seed can lack kernels introduced by a new
